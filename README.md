@@ -1,49 +1,67 @@
 # n8n CI/CD Practice Project
 
-This project demonstrates how to manage an n8n workflow with Git, Docker Compose, bootstrap scripts, and CI/CD-friendly conventions.
+This project demonstrates how to manage n8n workflows with Git, Docker Compose, bootstrap scripts, environment-driven credentials, and CI/CD-friendly conventions.
 
-Workflow:
+Workflows:
 
 ```txt
 Schedule Trigger
-    ↓
+    |
 Generate Mock Data
-    ↓
+    |
 Send Email
-    ↓
+    |
 Write Log
+```
+
+```txt
+Schedule Trigger
+    |
+Prepare API Request
+    |
+Call API With Header Auth
+    |
+Write API Log
 ```
 
 ## Project Structure
 
 ```txt
 n8n-cicd-practice/
-├── workflows/
-│   └── daily-email.workflow.json
-├── credentials/
-│   └── smtp.placeholder.json
-├── logs/
-├── scripts/
-│   ├── bootstrap.sh
-│   ├── import-workflows.sh
-│   ├── export-workflows.sh
-│   └── verify.sh
-├── docs/
-│   ├── credentials.md
-│   ├── deployment.md
-│   └── workflow.md
-├── docker-compose.yml
-├── .env.example
-├── .gitlab-ci.yml
-└── README.md
+|-- workflows/
+|   |-- daily-email.workflow.json
+|   |-- api-health-check.workflow.json
+|   `-- workflows.manifest.json
+|-- credentials/
+|   |-- smtp.placeholder.json
+|   `-- header-auth.placeholder.json
+|-- logs/
+|-- scripts/
+|   |-- bootstrap.sh
+|   |-- import-credentials.sh
+|   |-- import-workflows.sh
+|   |-- export-workflows.sh
+|   `-- verify.sh
+|-- docs/
+|   |-- credentials.md
+|   |-- deployment.md
+|   |-- workflow.md
+|   |-- bootstrap-layer.md
+|   |-- bootstrap-layer-vi.md
+|   |-- credential-placeholders-vi.md
+|   `-- import-workflows-vi.md
+|-- docker-compose.yml
+|-- .env.example
+|-- .gitlab-ci.yml
+`-- README.md
 ```
 
 ## Local Development
 
 ```bash
 cp .env.example .env
+# Edit .env before starting the containers.
 docker compose up -d
-./scripts/bootstrap.sh
 ```
 
 If your environment does not preserve executable bits, run this once:
@@ -58,15 +76,71 @@ Open n8n at:
 http://localhost:5678
 ```
 
-Create an SMTP credential named `smtp-hr-bot` before running the workflow against a real mail server.
+Complete the owner account setup in the n8n UI. The credential import command needs an existing owner user or an explicit `N8N_IMPORT_USER_ID` / `N8N_IMPORT_PROJECT_ID`.
 
-## Export Workflow
+Then run:
+
+```bash
+./scripts/bootstrap.sh
+```
+
+## Credentials
+
+`scripts/import-credentials.sh` automatically creates the SMTP and Header Auth credentials from environment variables and imports them with the n8n CLI.
+
+The workflows expect these credentials:
+
+```txt
+smtp-hr-bot
+header-auth-demo
+```
+
+Required local or CI/CD values:
+
+```txt
+SMTP_CREDENTIAL_ID
+SMTP_CREDENTIAL_NAME
+SMTP_HOST
+SMTP_PORT
+SMTP_SECURE
+SMTP_DISABLE_STARTTLS
+SMTP_USER
+SMTP_PASSWORD
+SMTP_FROM_EMAIL
+HEADER_AUTH_CREDENTIAL_ID
+HEADER_AUTH_CREDENTIAL_NAME
+HEADER_AUTH_HEADER_NAME
+HEADER_AUTH_HEADER_VALUE
+API_HEALTHCHECK_URL
+N8N_ENCRYPTION_KEY
+POSTGRES_PASSWORD
+```
+
+The files in `credentials/*.placeholder.json` are documentation only. They record credential contracts, but they are not imported into n8n and do not contain secrets.
+
+For demo-only practice without real SMTP or Header Auth secrets, you can allow placeholder values:
+
+```bash
+ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh
+```
+
+This creates the credential records so the workflow and credentials can be imported and verified structurally. The Send Email node will not send mail until real SMTP values are configured, and HTTP Request nodes using Header Auth will not authenticate until a real header value is configured.
+
+## Import Credentials
+
+```bash
+./scripts/import-credentials.sh
+```
+
+The script creates a temporary credential JSON file inside the n8n container, imports it with `n8n import:credentials`, and removes the temporary file.
+
+## Export Workflows
 
 ```bash
 ./scripts/export-workflows.sh
 ```
 
-## Import Workflow
+## Import Workflows
 
 ```bash
 ./scripts/import-workflows.sh
@@ -84,7 +158,15 @@ Expected success output:
 PASS
 ```
 
-## Workflow
+`verify.sh` checks:
+
+- n8n is healthy.
+- Postgres is healthy.
+- every workflow in `workflows/workflows.manifest.json` exists with the expected active state.
+- SMTP credential `smtp-hr-bot` exists and has type `smtp`.
+- Header Auth credential `header-auth-demo` exists and has type `httpHeaderAuth`.
+
+## Workflows
 
 `workflows/daily-email.workflow.json` contains `Daily Email Demo`.
 
@@ -94,36 +176,34 @@ It runs every day at 09:00, creates mock user data, sends an SMTP email with cre
 logs/email-log.json
 ```
 
-## Credentials
+`workflows/api-health-check.workflow.json` contains `API Health Check Demo`.
 
-The file `credentials/smtp.placeholder.json` is documentation only. It records the credential name and required environment variables, but it is not imported into n8n.
-
-Do not commit real secrets. Keep these values in `.env` locally and in GitLab CI/CD masked variables for pipeline deployments:
+It runs every hour, prepares a demo API request, calls `API_HEALTHCHECK_URL` with Header Auth credential `header-auth-demo`, generates a response log object, and writes the log to:
 
 ```txt
-SMTP_HOST
-SMTP_PORT
-SMTP_USER
-SMTP_PASSWORD
-SMTP_FROM_EMAIL
-N8N_ENCRYPTION_KEY
-POSTGRES_PASSWORD
+logs/api-health-log.json
 ```
+
+`workflows/workflows.manifest.json` is the source of truth for import, export, and verify scripts. Add new workflow files there when extending the project.
 
 ## CI/CD Standards
 
 This repository follows these deployment rules:
 
 - No hardcoded SMTP passwords, API keys, or real credentials.
-- Environment-driven service configuration.
+- Environment-driven service and credential configuration.
 - Workflow JSON stored in Git.
 - Reproducible Docker-based deployment.
-- Bootstrap import and activation script.
+- Bootstrap credential import, workflow import, and workflow activation.
 - Verification script with `PASS` or `FAIL` output.
 - GitLab CI example in `.gitlab-ci.yml`.
 
 ## Documentation
 
-- `docs/credentials.md`: SMTP credential setup and secret handling.
+- `docs/credentials.md`: SMTP and Header Auth credential import and secret handling.
 - `docs/workflow.md`: Workflow architecture and node responsibilities.
 - `docs/deployment.md`: Docker deployment, bootstrap, verification, and CI/CD notes.
+- `docs/bootstrap-layer.md`: Bootstrap layer explanation and extension strategy.
+- `docs/bootstrap-layer-vi.md`: Vietnamese Bootstrap layer explanation.
+- `docs/credential-placeholders-vi.md`: Vietnamese explanation of credential placeholder files and how to extend them.
+- `docs/import-workflows-vi.md`: Vietnamese explanation of manifest-driven workflow import.

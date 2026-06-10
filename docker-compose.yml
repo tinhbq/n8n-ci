@@ -44,12 +44,21 @@ services:
       N8N_PERSONALIZATION_ENABLED: "false"
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
       N8N_RUNNERS_ENABLED: "true"
+      SMTP_CREDENTIAL_ID: ${SMTP_CREDENTIAL_ID:-smtp-hr-bot}
+      SMTP_CREDENTIAL_NAME: ${SMTP_CREDENTIAL_NAME:-smtp-hr-bot}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_DISABLE_STARTTLS: ${SMTP_DISABLE_STARTTLS:-false}
+      SMTP_CLIENT_HOSTNAME: ${SMTP_CLIENT_HOSTNAME:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      HEADER_AUTH_CREDENTIAL_ID: ${HEADER_AUTH_CREDENTIAL_ID:-header-auth-demo}
+      HEADER_AUTH_CREDENTIAL_NAME: ${HEADER_AUTH_CREDENTIAL_NAME:-header-auth-demo}
+      HEADER_AUTH_HEADER_NAME: ${HEADER_AUTH_HEADER_NAME:-X-Demo-Api-Key}
+      HEADER_AUTH_HEADER_VALUE: ${HEADER_AUTH_HEADER_VALUE:-replace-with-header-auth-value}
+      API_HEALTHCHECK_URL: ${API_HEALTHCHECK_URL:-https://httpbin.org/headers}
     volumes:
       - n8n_data:/home/node/.n8n
       - ./workflows:/files/workflows:rw

@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Keep Git Bash/MSYS from rewriting Linux container paths such as
+# /files/workflows into C:/Program Files/Git/files/workflows.
+export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL="*"
+
 WORKFLOW_ID="${WORKFLOW_ID:-daily-email-demo}"
 WORKFLOW_NAME="${WORKFLOW_NAME:-Daily Email Demo}"
+WORKFLOW_MANIFEST="${WORKFLOW_MANIFEST:-workflows/workflows.manifest.json}"
+CONTAINER_WORKFLOW_DIR="${CONTAINER_WORKFLOW_DIR:-/files/workflows}"
+IMPORT_CREDENTIALS="${IMPORT_CREDENTIALS:-true}"
+IMPORT_SMTP_CREDENTIAL="${IMPORT_SMTP_CREDENTIAL:-true}"
+SMTP_CREDENTIAL_NAME="${SMTP_CREDENTIAL_NAME:-smtp-hr-bot}"
+IMPORT_HEADER_AUTH_CREDENTIAL="${IMPORT_HEADER_AUTH_CREDENTIAL:-true}"
+HEADER_AUTH_CREDENTIAL_NAME="${HEADER_AUTH_CREDENTIAL_NAME:-header-auth-demo}"
 N8N_SERVICE="${N8N_SERVICE:-n8n}"
 POSTGRES_SERVICE="${POSTGRES_SERVICE:-postgres}"
 
@@ -67,21 +79,26 @@ wait_for_healthy() {
 }
 
 validate_workflow() {
-  local export_path="/tmp/${WORKFLOW_ID}.verify.json"
+  local workflow_id="$1"
+  local workflow_name="$2"
+  local workflow_active="$3"
+  local export_path="/tmp/${workflow_id}.verify.json"
 
   docker_compose exec -T "${N8N_SERVICE}" n8n export:workflow \
-    --id="${WORKFLOW_ID}" \
+    --id="${workflow_id}" \
     --output="${export_path}" >/dev/null
 
   docker_compose exec -T \
-    -e WORKFLOW_ID="${WORKFLOW_ID}" \
-    -e WORKFLOW_NAME="${WORKFLOW_NAME}" \
+    -e WORKFLOW_ID="${workflow_id}" \
+    -e WORKFLOW_NAME="${workflow_name}" \
+    -e WORKFLOW_ACTIVE="${workflow_active}" \
     "${N8N_SERVICE}" node - "${export_path}" <<'NODE'
-const fs = require('fs');
+const fs = require("fs");
 
 const filePath = process.argv[2];
 const workflowId = process.env.WORKFLOW_ID;
 const workflowName = process.env.WORKFLOW_NAME;
+const workflowActive = process.env.WORKFLOW_ACTIVE === 'true';
 const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
 const workflows = Array.isArray(raw) ? raw : [raw];
 const workflow = workflows.find((item) => item.id === workflowId || item.name === workflowName);
@@ -94,10 +111,44 @@ if (workflow.name !== workflowName) {
   throw new Error(`Expected workflow name ${workflowName}, got ${workflow.name}.`);
 }
 
-if (workflow.active !== true) {
-  throw new Error(`Workflow ${workflowName} exists but is not active.`);
+if (workflow.active !== workflowActive) {
+  throw new Error(`Workflow ${workflowName} active=${workflow.active}, expected active=${workflowActive}.`);
 }
 NODE
+}
+
+read_manifest() {
+  local manifest_b64
+  manifest_b64="$(base64 < "${WORKFLOW_MANIFEST}" | tr -d '\r\n')"
+
+  docker_compose exec -T \
+    -e MANIFEST_B64="${manifest_b64}" \
+    "${N8N_SERVICE}" node - <<'NODE'
+const manifest = JSON.parse(Buffer.from(process.env.MANIFEST_B64, 'base64').toString('utf8'));
+
+if (!Array.isArray(manifest.workflows) || manifest.workflows.length === 0) {
+  throw new Error('workflows.manifest.json must contain a non-empty workflows array.');
+}
+
+for (const workflow of manifest.workflows) {
+  const active = workflow.active === false ? 'false' : 'true';
+  console.log([workflow.id, workflow.name, active].join('\t'));
+}
+NODE
+}
+
+validate_workflows() {
+  local manifest_rows
+  local manifest_lines
+  manifest_rows="$(read_manifest)"
+  mapfile -t manifest_lines <<< "${manifest_rows}"
+
+  for manifest_line in "${manifest_lines[@]}"; do
+    [[ -n "${manifest_line}" ]] || continue
+    IFS=$'\t' read -r workflow_id workflow_name workflow_active <<< "${manifest_line}"
+    [[ -n "${workflow_id}" ]] || continue
+    validate_workflow "${workflow_id}" "${workflow_name}" "${workflow_active}"
+  done
 }
 
 info "Checking container state."
@@ -109,19 +160,27 @@ info "Waiting for healthy services."
 wait_for_healthy "${POSTGRES_SERVICE}" 120
 wait_for_healthy "${N8N_SERVICE}" 180
 
+if [[ "${IMPORT_CREDENTIALS}" == "true" ]]; then
+  info "Importing credentials."
+  "${SCRIPT_DIR}/import-credentials.sh"
+else
+  info "Skipping credential import because IMPORT_CREDENTIALS is not true."
+fi
+
 info "Importing workflows."
 "${SCRIPT_DIR}/import-workflows.sh"
 
-info "Validating imported workflow."
-validate_workflow
+info "Validating imported workflows."
+validate_workflows
 
 cat <<SUMMARY
 
 Deployment summary
-  Workflow: ${WORKFLOW_NAME}
-  Workflow ID: ${WORKFLOW_ID}
-  Status: imported and active
+  Workflow manifest: ${WORKFLOW_MANIFEST}
+  SMTP Credential: ${SMTP_CREDENTIAL_NAME} (IMPORT_SMTP_CREDENTIAL=${IMPORT_SMTP_CREDENTIAL})
+  Header Auth Credential: ${HEADER_AUTH_CREDENTIAL_NAME} (IMPORT_HEADER_AUTH_CREDENTIAL=${IMPORT_HEADER_AUTH_CREDENTIAL})
+  Status: workflows imported and validated
   n8n URL: ${N8N_PROTOCOL:-http}://${N8N_HOST:-localhost}:${N8N_PORT:-5678}
-  Log file: ./logs/email-log.json
+  Log files: ./logs/email-log.json, ./logs/api-health-log.json
 
 SUMMARY

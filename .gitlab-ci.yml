@@ -9,10 +9,15 @@ validate:
     - apk add --no-cache jq
   script:
     - echo "Validate workflow"
+    - jq -e '.workflows | length == 2' workflows/workflows.manifest.json
     - jq -e '.name == "Daily Email Demo"' workflows/daily-email.workflow.json
+    - jq -e '.name == "API Health Check Demo"' workflows/api-health-check.workflow.json
     - jq -e '.nodes | length == 5' workflows/daily-email.workflow.json
+    - jq -e '.nodes | length == 5' workflows/api-health-check.workflow.json
     - test -f docker-compose.yml
     - test -f credentials/smtp.placeholder.json
+    - test -f credentials/header-auth.placeholder.json
+    - test -f scripts/import-credentials.sh
 
 deploy:
   stage: deploy

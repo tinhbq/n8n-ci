@@ -1,0 +1,16 @@
+{
+  "workflows": [
+    {
+      "id": "daily-email-demo",
+      "name": "Daily Email Demo",
+      "file": "daily-email.workflow.json",
+      "active": true
+    },
+    {
+      "id": "api-health-check-demo",
+      "name": "API Health Check Demo",
+      "file": "api-health-check.workflow.json",
+      "active": true
+    }
+  ]
+}
