@@ -1,0 +1,167 @@
+{
+  "id": "daily-email-demo",
+  "name": "Daily Email Demo",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "0c8b6c2b-0c9f-4e7b-b0f6-a0a8ce5d1011",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "mock-name",
+              "name": "name",
+              "value": "John Doe",
+              "type": "string"
+            },
+            {
+              "id": "mock-email",
+              "name": "email",
+              "value": "test@example.com",
+              "type": "string"
+            },
+            {
+              "id": "mock-date",
+              "name": "date",
+              "value": "={{ $now }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c96d1a64-4c03-4b7b-8899-084af7f92e41",
+      "name": "Generate Mock Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM_EMAIL || $env.SMTP_USER }}",
+        "toEmail": "={{ $json.email }}",
+        "subject": "Daily Email Test",
+        "html": "=Hello {{ $json.name }}<br><br>This is a CI/CD demo workflow.<br><br>Current Time:<br>{{ $json.date }}<br><br>Regards,<br>n8n Bot",
+        "options": {}
+      },
+      "id": "dc53d48f-83e5-4f89-a617-4b7e0131f157",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        760,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-hr-bot",
+          "name": "smtp-hr-bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const log = {\n  workflow: 'Daily Email Demo',\n  status: 'SUCCESS',\n  timestamp: $now.toISO(),\n};\n\nreturn [\n  {\n    json: log,\n    binary: {\n      data: {\n        data: Buffer.from(JSON.stringify(log, null, 2)).toString('base64'),\n        mimeType: 'application/json',\n        fileName: 'email-log.json',\n      },\n    },\n  },\n];\n"
+      },
+      "id": "0750c738-6137-42f4-bd36-e49ebfcd209d",
+      "name": "Generate Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fileName": "/logs/email-log.json",
+        "dataPropertyName": "data"
+      },
+      "id": "2a09c269-f5fd-43b1-bfdd-2978f0249cd0",
+      "name": "Write Log",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Generate Mock Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Mock Data": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [
+          {
+            "node": "Generate Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Log": {
+      "main": [
+        [
+          {
+            "node": "Write Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "staticData": null,
+  "tags": []
+}

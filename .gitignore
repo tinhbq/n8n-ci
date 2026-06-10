@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+
+logs/*
+!logs/.gitkeep
+
+*.log
+.n8n/
+node_modules/
