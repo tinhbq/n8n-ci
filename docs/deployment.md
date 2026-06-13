@@ -84,7 +84,53 @@ Credential exports are encrypted backups, not source configuration:
 DEPLOY_ENV=prod bash scripts/export-credentials.sh
 ```
 
-Never use `n8n export:credentials --decrypted` in CI or a shared workstation.
+To export all credentials in n8n JSON format with environment references:
+
+```bash
+DEPLOY_ENV=dev bash scripts/export-credentials.sh --decrypted-env
+```
+
+This creates both the normal encrypted backup and:
+
+```text
+backups/dev/<timestamp>/credentials.decrypted.json
+```
+
+The output preserves n8n export metadata, but replaces credential ID, name, and every managed
+credential data field with the repository placeholder convention:
+
+```json
+{
+  "id": "__SMTP_CREDENTIAL_ID__",
+  "name": "__SMTP_CREDENTIAL_NAME__",
+  "data": {
+    "user": "__SMTP_USER__",
+    "password": "__SMTP_PASSWORD__"
+  }
+}
+```
+
+Credentials declared in `config/credential-manifest.json` use the exact environment names from
+their templates. Credentials created only in the n8n UI are also included, but use generated
+references such as:
+
+```json
+{
+  "id": "__UNMANAGED_HTTP_BASIC_AUTH_1_CREDENTIAL_ID__",
+  "name": "__UNMANAGED_HTTP_BASIC_AUTH_1_CREDENTIAL_NAME__",
+  "data": {
+    "user": "__UNMANAGED_HTTP_BASIC_AUTH_1_DATA_USER__",
+    "password": "__UNMANAGED_HTTP_BASIC_AUTH_1_DATA_PASSWORD__"
+  }
+}
+```
+
+Generated `UNMANAGED_*` names are discovery placeholders. Move the credential into
+`n8n-credentials/` and `config/credential-manifest.json` before relying on it in CI/CD. If a
+managed credential contains a data field not declared in its template, export fails instead of
+risking a plaintext secret in the output. The raw decrypted JSON exists only as a temporary file
+inside the n8n container and is removed when the script exits. Do not import this sanitized file
+directly; bootstrap renders importable credentials from `n8n-credentials/*.credential.json`.
 
 ## Backup
 

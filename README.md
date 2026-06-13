@@ -87,3 +87,12 @@ Data Table schemas follow the same pattern: each table lives in its own
 file and environments.
 
 See [docs/env.md](docs/env.md) and [docs/deployment.md](docs/deployment.md).
+
+Export an encrypted backup plus a sanitized n8n credential JSON file:
+
+```bash
+DEPLOY_ENV=dev ./scripts/export-credentials.sh --decrypted-env
+```
+
+The JSON output includes manifest-managed and UI-only credentials, uses `__ENV_NAME__`
+references, and never persists raw decrypted values.

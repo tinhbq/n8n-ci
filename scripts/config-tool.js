@@ -535,6 +535,70 @@ function resolveBooleanSetting(value, location, defaultValue) {
   return resolved === undefined ? defaultValue : parseBoolean(resolved, location);
 }
 
+function replaceCredentialEnvironmentReferences(template, actual, location) {
+  if (isReference(template)) {
+    if (actual === undefined) return undefined;
+    return placeholderForEnvironment(template.$env);
+  }
+  if (Array.isArray(template)) {
+    if (!Array.isArray(actual)) fail(`${location}: expected an array.`);
+    if (actual.length > template.length) {
+      fail(`${location}: exported credential contains undeclared array entries.`);
+    }
+    return actual.map((item, index) =>
+      replaceCredentialEnvironmentReferences(template[index], item, `${location}[${index}]`),
+    );
+  }
+  if (template !== null && typeof template === 'object') {
+    if (actual === null || Array.isArray(actual) || typeof actual !== 'object') {
+      fail(`${location}: expected an object.`);
+    }
+    const output = {};
+    for (const [key, value] of Object.entries(actual)) {
+      if (!Object.prototype.hasOwnProperty.call(template, key)) {
+        fail(`${location}.${key}: exported credential field is not declared in its template.`);
+      }
+      output[key] = replaceCredentialEnvironmentReferences(
+        template[key],
+        value,
+        `${location}.${key}`,
+      );
+    }
+    return output;
+  }
+  return actual;
+}
+
+function environmentSegment(value) {
+  const normalized = String(value)
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+  return normalized || 'VALUE';
+}
+
+function replaceUnmanagedCredentialValues(value, environmentPrefix, pathSegments = []) {
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      replaceUnmanagedCredentialValues(item, environmentPrefix, [...pathSegments, String(index)]),
+    );
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        replaceUnmanagedCredentialValues(item, environmentPrefix, [
+          ...pathSegments,
+          environmentSegment(key),
+        ]),
+      ]),
+    );
+  }
+  const suffix = pathSegments.length > 0 ? pathSegments.join('_') : 'VALUE';
+  return placeholderForEnvironment(`${environmentPrefix}_${suffix}`);
+}
+
 function selectedWorkflows(config, environment) {
   return [...config.workflowDefinitions.values()].filter((entry) =>
     entry.environments.includes(environment),
@@ -809,6 +873,73 @@ function main() {
     if (credentials.length === 0) fail(`No credentials selected for ${options.environment}.`);
     writeJson(options.output, credentials);
     console.log(`Rendered ${credentials.length} credential(s).`);
+    return;
+  }
+
+  if (command === 'sanitize-credentials') {
+    if (!options.input || !options.output) fail('--input and --output are required.');
+    const raw = readJson(options.input);
+    const exportedCredentials = Array.isArray(raw) ? raw : [raw];
+    const managedCredentials = selectedCredentials(config, options.environment, false);
+    const managedByIdentity = new Map(
+      managedCredentials.map((entry) => [
+        `${entry.credential.type}\0${entry.credential.id}`,
+        entry,
+      ]),
+    );
+    const foundManagedKeys = new Set();
+    const unmanagedTypeCounts = new Map();
+    let unmanagedCount = 0;
+
+    const sanitizedCredentials = exportedCredentials.map((exported) => {
+      if (!exported || typeof exported !== 'object' || Array.isArray(exported)) {
+        fail('Decrypted credential export must contain credential objects.');
+      }
+      validateString(exported.type, 'exported credential type');
+      if (!exported.data || Array.isArray(exported.data) || typeof exported.data !== 'object') {
+        fail(`Exported ${exported.type} credential was not exported with decrypted data.`);
+      }
+      const managed = managedByIdentity.get(`${exported.type}\0${exported.id}`);
+      if (managed) {
+        const { definition } = managed;
+        foundManagedKeys.add(definition.key);
+
+        return {
+          ...exported,
+          id: placeholderForEnvironment(definition.idEnv),
+          name: placeholderForEnvironment(definition.nameEnv),
+          data: replaceCredentialEnvironmentReferences(
+            definition.template.data,
+            exported.data,
+            `${definition.file}.data`,
+          ),
+        };
+      }
+
+      unmanagedCount += 1;
+      const typeSegment = environmentSegment(exported.type);
+      const typeCount = (unmanagedTypeCounts.get(typeSegment) || 0) + 1;
+      unmanagedTypeCounts.set(typeSegment, typeCount);
+      const environmentPrefix = `UNMANAGED_${typeSegment}_${typeCount}`;
+
+      return {
+        ...exported,
+        id: placeholderForEnvironment(`${environmentPrefix}_CREDENTIAL_ID`),
+        name: placeholderForEnvironment(`${environmentPrefix}_CREDENTIAL_NAME`),
+        data: replaceUnmanagedCredentialValues(exported.data, `${environmentPrefix}_DATA`),
+      };
+    });
+
+    for (const { definition } of managedCredentials) {
+      if (!foundManagedKeys.has(definition.key)) {
+        fail(`Decrypted export is missing managed credential ${definition.key}.`);
+      }
+    }
+
+    writeJson(options.output, sanitizedCredentials);
+    console.log(
+      `Sanitized ${sanitizedCredentials.length} credential(s), including ${unmanagedCount} unmanaged credential(s).`,
+    );
     return;
   }
 

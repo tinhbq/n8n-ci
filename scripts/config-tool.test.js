@@ -14,6 +14,9 @@ const actualPath = path.join(directory, 'actual.json');
 const renderedPath = path.join(directory, 'rendered.json');
 const sanitizedPath = path.join(directory, 'sanitized.json');
 const datatablesPath = path.join(directory, 'datatables.json');
+const decryptedCredentialsPath = path.join(directory, 'credentials.decrypted.json');
+const sanitizedCredentialsPath = path.join(directory, 'credentials.sanitized.json');
+const rejectedCredentialsPath = path.join(directory, 'credentials.rejected.json');
 
 function run(argumentsList, environment = {}) {
   return spawnSync(process.execPath, [tool, ...argumentsList], {
@@ -66,7 +69,7 @@ try {
     SMTP_SECURE: 'false',
     SMTP_DISABLE_STARTTLS: 'false',
     SMTP_USER: 'automation@local.invalid',
-    SMTP_PASSWORD: 'unit-test-smtp-password',
+    SMTP_PASSWORD: 'unit-test-$smtp-password',
     SMTP_FROM_EMAIL: 'automation@local.invalid',
     IMPORT_HEADER_AUTH_CREDENTIAL: 'true',
     ALLOW_PLACEHOLDER_HEADER_AUTH: 'false',
@@ -88,6 +91,127 @@ try {
   );
   assert.strictEqual(insecureProduction.status, 2, insecureProduction.stderr);
   assert.match(insecureProduction.stderr, /must use HTTPS in production/);
+
+  fs.writeFileSync(
+    decryptedCredentialsPath,
+    JSON.stringify([
+      {
+        updatedAt: '2026-06-13T15:01:15.582Z',
+        createdAt: '2026-06-13T12:16:26.702Z',
+        id: 'unit-smtp-id',
+        name: 'Unit SMTP',
+        type: 'smtp',
+        data: {
+          user: 'automation@local.invalid',
+          password: 'unit-test-$smtp-password',
+          host: 'smtp.local.invalid',
+          port: 587,
+          secure: false,
+          disableStartTls: false,
+          hostName: '',
+        },
+        isManaged: false,
+      },
+      {
+        id: 'unit-header-id',
+        name: 'Unit Header',
+        type: 'httpHeaderAuth',
+        data: {
+          name: 'X-Api-Key',
+          value: 'unit-test-api-key',
+        },
+      },
+      {
+        id: 'ui-basic-auth-id',
+        name: 'Created on UI',
+        type: 'httpBasicAuth',
+        data: {
+          user: 'ui-user',
+          password: 'ui-password',
+          options: {
+            domains: ['one.example.test', 'two.example.test'],
+          },
+        },
+        isManaged: false,
+      },
+    ]),
+  );
+  const sanitizeCredentials = run(
+    [
+      'sanitize-credentials',
+      '--environment=dev',
+      `--input=${decryptedCredentialsPath}`,
+      `--output=${sanitizedCredentialsPath}`,
+    ],
+    preflightEnvironment,
+  );
+  assert.strictEqual(sanitizeCredentials.status, 0, sanitizeCredentials.stderr);
+  assert.doesNotMatch(sanitizeCredentials.stdout, /unit-test-\$smtp-password/);
+  const sanitizedCredentialText = fs.readFileSync(sanitizedCredentialsPath, 'utf8');
+  assert.doesNotMatch(sanitizedCredentialText, /unit-test-\$smtp-password|unit-test-api-key/);
+  const sanitizedCredentials = JSON.parse(sanitizedCredentialText);
+  assert.strictEqual(sanitizedCredentials.length, 3);
+  assert.strictEqual(sanitizedCredentials[0].updatedAt, '2026-06-13T15:01:15.582Z');
+  assert.strictEqual(sanitizedCredentials[0].isManaged, false);
+  assert.strictEqual(sanitizedCredentials[0].id, '__SMTP_CREDENTIAL_ID__');
+  assert.strictEqual(sanitizedCredentials[0].name, '__SMTP_CREDENTIAL_NAME__');
+  assert.strictEqual(sanitizedCredentials[0].data.user, '__SMTP_USER__');
+  assert.strictEqual(sanitizedCredentials[0].data.password, '__SMTP_PASSWORD__');
+  assert.strictEqual(sanitizedCredentials[0].data.port, '__SMTP_PORT__');
+  assert.strictEqual(sanitizedCredentials[0].data.secure, '__SMTP_SECURE__');
+  assert.strictEqual(
+    sanitizedCredentials[1].data.value,
+    '__HEADER_AUTH_HEADER_VALUE__',
+  );
+  assert.strictEqual(
+    sanitizedCredentials[2].id,
+    '__UNMANAGED_HTTP_BASIC_AUTH_1_CREDENTIAL_ID__',
+  );
+  assert.strictEqual(
+    sanitizedCredentials[2].name,
+    '__UNMANAGED_HTTP_BASIC_AUTH_1_CREDENTIAL_NAME__',
+  );
+  assert.strictEqual(
+    sanitizedCredentials[2].data.user,
+    '__UNMANAGED_HTTP_BASIC_AUTH_1_DATA_USER__',
+  );
+  assert.strictEqual(
+    sanitizedCredentials[2].data.password,
+    '__UNMANAGED_HTTP_BASIC_AUTH_1_DATA_PASSWORD__',
+  );
+  assert.strictEqual(
+    sanitizedCredentials[2].data.options.domains[1],
+    '__UNMANAGED_HTTP_BASIC_AUTH_1_DATA_OPTIONS_DOMAINS_1__',
+  );
+  assert.doesNotMatch(sanitizedCredentialText, /Created on UI|ui-user|ui-password/);
+
+  const credentialWithUndeclaredField = JSON.parse(
+    fs.readFileSync(decryptedCredentialsPath, 'utf8'),
+  );
+  credentialWithUndeclaredField[0].data.unmanagedSecret = 'must-not-be-exported';
+  fs.writeFileSync(
+    decryptedCredentialsPath,
+    JSON.stringify(credentialWithUndeclaredField),
+  );
+  const rejectUndeclaredCredentialField = run(
+    [
+      'sanitize-credentials',
+      '--environment=dev',
+      `--input=${decryptedCredentialsPath}`,
+      `--output=${rejectedCredentialsPath}`,
+    ],
+    preflightEnvironment,
+  );
+  assert.strictEqual(
+    rejectUndeclaredCredentialField.status,
+    2,
+    rejectUndeclaredCredentialField.stderr,
+  );
+  assert.match(
+    rejectUndeclaredCredentialField.stderr,
+    /exported credential field is not declared in its template/,
+  );
+  assert.ok(!fs.existsSync(rejectedCredentialsPath));
 
   const desired = {
     id: 'test',
