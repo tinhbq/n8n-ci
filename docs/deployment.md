@@ -41,8 +41,27 @@ The operation is idempotent:
 - Publish state is reconciled from the manifest.
 - n8n restarts only when workflow content or publish state changes.
 
+Workflow import policy is configured per environment:
+
+```json
+{
+  "importPolicyByEnvironment": {
+    "dev": "update",
+    "staging": "update",
+    "prod": "skip"
+  }
+}
+```
+
+`update` creates missing workflows and updates changed workflows. `skip` creates a missing
+workflow once, then preserves its existing content on later deployments. Publish state remains
+managed by `activeByEnvironment` in both modes.
+
 `verify.sh` is read-only and fails on unhealthy services, missing credentials, Data Table
 schema errors, workflow drift, or incorrect publish state.
+
+Data Table schemas are stored individually under `n8n-datatables/`. Environment inclusion is
+controlled by `config/datatable-manifest.json`.
 
 ## Export
 

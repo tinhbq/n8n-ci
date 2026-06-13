@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const fs = require('node:fs');
 const { createRequire } = require('node:module');
 
 const requireFromN8n = createRequire('/usr/local/lib/node_modules/n8n/package.json');
@@ -15,40 +16,40 @@ const allowedTypes = new Set(['string', 'number', 'boolean', 'date']);
 const allowedEnvironments = new Set(['dev', 'staging', 'prod']);
 const allowedModes = new Set(['apply', 'verify']);
 
-function readManifest() {
-  const encoded = process.env.DATATABLE_MANIFEST_B64;
-  if (!encoded) throw new Error('DATATABLE_MANIFEST_B64 is missing.');
-  let manifest;
+function readConfiguration() {
+  const configPath = process.env.DATATABLE_CONFIG_PATH;
+  if (!configPath) throw new Error('DATATABLE_CONFIG_PATH is missing.');
+  let configuration;
   try {
-    manifest = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    configuration = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   } catch (error) {
-    throw new Error(`Data Table manifest is invalid JSON: ${error.message}`);
+    throw new Error(`Data Table configuration is invalid: ${error.message}`);
   }
-  validateManifest(manifest);
-  return manifest;
+  validateConfiguration(configuration);
+  return configuration;
 }
 
-function validateManifest(manifest) {
-  if (manifest.schemaVersion !== 1) throw new Error('Data Table schemaVersion must be 1.');
-  if (!Array.isArray(manifest.tables) || manifest.tables.length === 0) {
-    throw new Error('Data Table manifest must contain tables.');
+function validateConfiguration(configuration) {
+  if (configuration.schemaVersion !== 1) {
+    throw new Error('Rendered Data Table schemaVersion must be 1.');
+  }
+  if (!Array.isArray(configuration.tables) || configuration.tables.length === 0) {
+    throw new Error('Rendered Data Table configuration must contain tables.');
   }
   const tableNames = new Set();
-  for (const table of manifest.tables) {
+  const tableKeys = new Set();
+  for (const table of configuration.tables) {
+    if (!table || typeof table.key !== 'string' || table.key.trim() === '') {
+      throw new Error('Every rendered Data Table requires a key.');
+    }
+    if (tableKeys.has(table.key)) throw new Error(`Duplicate Data Table key: ${table.key}`);
+    tableKeys.add(table.key);
     if (!table || typeof table.name !== 'string' || table.name.trim() === '') {
       throw new Error('Every Data Table requires a name.');
     }
     const tableName = table.name.toLowerCase();
     if (tableNames.has(tableName)) throw new Error(`Duplicate Data Table: ${table.name}`);
     tableNames.add(tableName);
-    if (!Array.isArray(table.environments) || table.environments.length === 0) {
-      throw new Error(`Data Table ${table.name} requires environments.`);
-    }
-    for (const environment of table.environments) {
-      if (!allowedEnvironments.has(environment)) {
-        throw new Error(`Unsupported Data Table environment: ${environment}`);
-      }
-    }
     if (
       table.projectIdEnv !== undefined &&
       (typeof table.projectIdEnv !== 'string' || table.projectIdEnv.length === 0)
@@ -74,20 +75,20 @@ function validateManifest(manifest) {
 
 class ReconcileDataTablesCommand extends BaseCommand {
   async run() {
-    const manifest = readManifest();
+    const configuration = readConfiguration();
     const environment = process.env.DEPLOY_ENV || 'dev';
     const mode = process.env.DATA_TABLE_MODE || 'apply';
     if (!allowedEnvironments.has(environment)) throw new Error(`Invalid DEPLOY_ENV: ${environment}`);
     if (!allowedModes.has(mode)) throw new Error(`Invalid DATA_TABLE_MODE: ${mode}`);
 
-    const tables = manifest.tables.filter((table) => table.environments.includes(environment));
+    const tables = configuration.tables;
     const defaultProjectId = await this.resolveDefaultProjectId();
     const service = Container.get(DataTableService);
     for (const table of tables) {
       await this.reconcileTable(service, defaultProjectId, table, mode);
     }
     console.log(
-      `Data Table manifest ${mode === 'apply' ? 'applied' : 'verified'}: ${tables.length} table(s).`,
+      `Data Table configuration ${mode === 'apply' ? 'applied' : 'verified'}: ${tables.length} table(s).`,
     );
   }
 

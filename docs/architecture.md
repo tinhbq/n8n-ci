@@ -5,7 +5,8 @@
 - `workflow-manifest.json`: environment selection, publish state, variable placeholders and
   credential bindings.
 - `credential-manifest.json`: importable credential contracts by environment.
-- `datatable-manifest.json`: Data Table names and required columns.
+- `datatable-manifest.json`: Data Table keys, schema files and environment selection.
+- `n8n-datatables/*.datatable.json`: one independently versioned schema per Data Table.
 - `postgres/init/`: one-time database initialization for a fresh volume.
 
 JavaScript and Python Code nodes run through a version-matched `n8nio/runners` sidecar so
@@ -44,6 +45,15 @@ Bootstrap is a desired-state reconciler:
 
 The model deliberately preserves extra Data Table columns but rejects type conflicts. Workflow
 drift is strict because workflow JSON is fully owned by this repository.
+
+Workflow import behavior is environment-specific. `update` enforces Git-managed content;
+`skip` preserves content already present in n8n while still creating a missing workflow and
+reconciling its publish state. Content drift verification is intentionally disabled for
+`skip`, because preserving runtime content is the purpose of that policy.
+
+The Data Table manifest is an index rather than a schema container. Adding a table creates one
+new file under `n8n-datatables/` and one small manifest entry, avoiding merge conflicts between
+unrelated table schemas.
 
 ## Remaining Platform Responsibilities
 

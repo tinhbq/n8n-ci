@@ -24,7 +24,7 @@ mapfile -t manifest_lines <<< "${manifest_rows}"
 
 for line in "${manifest_lines[@]}"; do
   [[ -n "${line}" ]] || continue
-  IFS=$'\t' read -r workflow_id workflow_name workflow_file workflow_active <<< "${line}"
+  IFS=$'\t' read -r workflow_id workflow_name workflow_file workflow_active import_policy <<< "${line}"
   compose exec -T "${N8N_SERVICE}" rm -f "${desired_file}" "${actual_file}" >/dev/null 2>&1 || true
 
   compose exec -T "${N8N_SERVICE}" node /files/scripts/config-tool.js render-workflow \
@@ -35,6 +35,7 @@ for line in "${manifest_lines[@]}"; do
 
   workflow_exists=false
   workflow_changed=true
+  workflow_imported=false
   current_active=""
   if compose exec -T "${N8N_SERVICE}" n8n export:workflow \
     "--id=${workflow_id}" \
@@ -44,14 +45,18 @@ for line in "${manifest_lines[@]}"; do
       compose exec -T "${N8N_SERVICE}" node /files/scripts/config-tool.js workflow-active \
         "--actual=${actual_file}"
     )"
-    if compose exec -T "${N8N_SERVICE}" node /files/scripts/config-tool.js compare-workflow \
-      "--desired=${desired_file}" \
-      "--actual=${actual_file}"; then
+    if [[ "${import_policy}" == "skip" ]]; then
       workflow_changed=false
     else
-      compare_status=$?
-      [[ "${compare_status}" -eq 1 ]] ||
-        fail "Unable to compare workflow ${workflow_name}."
+      if compose exec -T "${N8N_SERVICE}" node /files/scripts/config-tool.js compare-workflow \
+        "--desired=${desired_file}" \
+        "--actual=${actual_file}"; then
+        workflow_changed=false
+      else
+        compare_status=$?
+        [[ "${compare_status}" -eq 1 ]] ||
+          fail "Unable to compare workflow ${workflow_name}."
+      fi
     fi
   fi
 
@@ -59,13 +64,20 @@ for line in "${manifest_lines[@]}"; do
     compose exec -T "${N8N_SERVICE}" n8n import:workflow \
       "--input=${desired_file}" \
       "${OWNERSHIP_ARGS[@]}"
+    workflow_imported=true
     runtime_changed=true
-    log "Imported changed workflow: ${workflow_name}."
+    if [[ "${workflow_exists}" == "true" ]]; then
+      log "Updated workflow: ${workflow_name}."
+    else
+      log "Created missing workflow: ${workflow_name}."
+    fi
+  elif [[ "${import_policy}" == "skip" ]]; then
+    log "Skipped existing workflow by ${DEPLOY_ENV} policy: ${workflow_name}."
   else
     log "Skipped unchanged workflow: ${workflow_name}."
   fi
 
-  if [[ "${workflow_changed}" == "true" || "${workflow_exists}" == "false" || "${current_active}" != "${workflow_active}" ]]; then
+  if [[ "${workflow_imported}" == "true" || "${current_active}" != "${workflow_active}" ]]; then
     if [[ "${workflow_active}" == "true" ]]; then
       compose exec -T "${N8N_SERVICE}" n8n publish:workflow "--id=${workflow_id}"
     else

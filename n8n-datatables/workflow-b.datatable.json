@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "name": "workflow_b",
+  "columns": [
+    {
+      "name": "workflow_name",
+      "type": "string"
+    },
+    {
+      "name": "status",
+      "type": "string"
+    },
+    {
+      "name": "executed_at",
+      "type": "date"
+    },
+    {
+      "name": "details",
+      "type": "string"
+    }
+  ]
+}

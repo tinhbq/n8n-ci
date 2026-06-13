@@ -24,7 +24,7 @@ mapfile -t manifest_lines <<< "${manifest_rows}"
 
 for line in "${manifest_lines[@]}"; do
   [[ -n "${line}" ]] || continue
-  IFS=$'\t' read -r workflow_id workflow_name workflow_file _ <<< "${line}"
+  IFS=$'\t' read -r workflow_id workflow_name workflow_file _ _ <<< "${line}"
   compose exec -T "${N8N_SERVICE}" rm -f \
     "${actual_file}" "${sanitized_file}" >/dev/null 2>&1 || true
   compose exec -T "${N8N_SERVICE}" n8n export:workflow \

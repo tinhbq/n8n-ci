@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "workflows": [
     {
       "id": "write-log-data-table",
@@ -10,6 +10,9 @@
       ],
       "activeByEnvironment": {
         "dev": false
+      },
+      "importPolicyByEnvironment": {
+        "dev": "update"
       }
     },
     {
@@ -25,6 +28,11 @@
         "dev": false,
         "staging": false,
         "prod": true
+      },
+      "importPolicyByEnvironment": {
+        "dev": "update",
+        "staging": "update",
+        "prod": "update"
       },
       "variables": [
         "SMTP_FROM_EMAIL"
@@ -46,6 +54,11 @@
         "dev": false,
         "staging": true,
         "prod": true
+      },
+      "importPolicyByEnvironment": {
+        "dev": "update",
+        "staging": "update",
+        "prod": "update"
       },
       "variables": [
         "API_HEALTHCHECK_URL"

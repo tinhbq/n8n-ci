@@ -29,7 +29,7 @@ workflow_rows="$(
 mapfile -t workflow_lines <<< "${workflow_rows}"
 for line in "${workflow_lines[@]}"; do
   [[ -n "${line}" ]] || continue
-  IFS=$'\t' read -r workflow_id workflow_name workflow_file _ <<< "${line}"
+  IFS=$'\t' read -r workflow_id workflow_name workflow_file _ _ <<< "${line}"
   compose exec -T "${N8N_SERVICE}" rm -f "${actual_workflow}" >/dev/null 2>&1 || true
   if ! compose exec -T "${N8N_SERVICE}" n8n export:workflow \
     "--id=${workflow_id}" \

@@ -1,56 +1,22 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "tables": [
     {
-      "name": "workflow_a",
+      "key": "workflow-a",
+      "file": "workflow-a.datatable.json",
       "environments": [
         "dev",
         "staging",
         "prod"
-      ],
-      "columns": [
-        {
-          "name": "workflow_name",
-          "type": "string"
-        },
-        {
-          "name": "status",
-          "type": "string"
-        },
-        {
-          "name": "executed_at",
-          "type": "date"
-        },
-        {
-          "name": "details",
-          "type": "string"
-        }
       ]
     },
     {
-      "name": "workflow_b",
+      "key": "workflow-b",
+      "file": "workflow-b.datatable.json",
       "environments": [
         "dev",
         "staging",
         "prod"
-      ],
-      "columns": [
-        {
-          "name": "workflow_name",
-          "type": "string"
-        },
-        {
-          "name": "status",
-          "type": "string"
-        },
-        {
-          "name": "executed_at",
-          "type": "date"
-        },
-        {
-          "name": "details",
-          "type": "string"
-        }
       ]
     }
   ]

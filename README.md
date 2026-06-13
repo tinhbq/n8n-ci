@@ -72,7 +72,18 @@ Workflow JSON commits placeholders using the `__ENV_NAME__` convention, such as
 credential keys and environment names; type and credential environment references are inferred
 from the credential manifest and template. A workflow may declare any number of credentials.
 
+Each workflow also declares `importPolicyByEnvironment`:
+
+- `update`: create when missing and update when managed content changes.
+- `skip`: create when missing, but preserve existing workflow content.
+
+Both policies still reconcile publish state from `activeByEnvironment`.
+
 Credential JSON files are generic contracts. Add a credential by adding one template under
 `n8n-credentials/` and one entry to `config/credential-manifest.json`; no shell edit is needed.
+
+Data Table schemas follow the same pattern: each table lives in its own
+`n8n-datatables/*.datatable.json` file, while `config/datatable-manifest.json` only indexes the
+file and environments.
 
 See [docs/env.md](docs/env.md) and [docs/deployment.md](docs/deployment.md).

@@ -12,6 +12,7 @@ const paths = {
   workflows: path.join(repoRoot, 'n8n-workflows'),
   credentials: path.join(repoRoot, 'n8n-credentials'),
   credentialTemplates: path.join(repoRoot, 'n8n-credentials', 'templates'),
+  datatables: path.join(repoRoot, 'n8n-datatables'),
   compose: path.join(repoRoot, 'docker-compose.yml'),
 };
 const environments = ['dev', 'staging', 'prod'];
@@ -29,6 +30,7 @@ const credentialReferenceKeys = new Set([
 ]);
 const supportedValueTypes = new Set(['string', 'number', 'integer', 'boolean', 'json']);
 const supportedColumnTypes = new Set(['string', 'number', 'boolean', 'date']);
+const supportedWorkflowImportPolicies = new Set(['update', 'skip']);
 
 function fail(message) {
   throw new Error(message);
@@ -165,9 +167,9 @@ function loadConfiguration() {
   const credentialManifest = readJson(paths.credentialManifest);
   const datatableManifest = readJson(paths.datatableManifest);
 
-  if (workflowManifest.schemaVersion !== 2) fail('workflow-manifest schemaVersion must be 2.');
+  if (workflowManifest.schemaVersion !== 3) fail('workflow-manifest schemaVersion must be 3.');
   if (credentialManifest.schemaVersion !== 1) fail('credential-manifest schemaVersion must be 1.');
-  if (datatableManifest.schemaVersion !== 1) fail('datatable-manifest schemaVersion must be 1.');
+  if (datatableManifest.schemaVersion !== 2) fail('datatable-manifest schemaVersion must be 2.');
   if (!Array.isArray(workflowManifest.workflows) || workflowManifest.workflows.length === 0) {
     fail('workflow-manifest must contain workflows.');
   }
@@ -231,18 +233,34 @@ function loadConfiguration() {
   });
 
   const tableDefinitions = new Map();
-  datatableManifest.tables.forEach((table, index) => {
+  const tableKeys = new Set();
+  const tableFiles = new Set();
+  datatableManifest.tables.forEach((entry, index) => {
     const location = `datatable-manifest.tables[${index}]`;
-    validateString(table.name, `${location}.name`);
-    validateEnvironmentList(table.environments, location);
+    validateString(entry.key, `${location}.key`);
+    validateString(entry.file, `${location}.file`);
+    validateEnvironmentList(entry.environments, location);
+    if (tableKeys.has(entry.key)) fail(`${location}.key is duplicated: ${entry.key}`);
+    if (tableFiles.has(entry.file)) fail(`${location}.file is duplicated: ${entry.file}`);
+    tableKeys.add(entry.key);
+    tableFiles.add(entry.file);
+
+    const filePath = path.join(paths.datatables, entry.file);
+    if (!fs.existsSync(filePath)) fail(`${location}.file does not exist: ${entry.file}`);
+    const table = readJson(filePath);
+    const tableLocation = `n8n-datatables/${entry.file}`;
+    if (table.schemaVersion !== 1) fail(`${entry.file}: schemaVersion must be 1.`);
+    validateString(table.name, `${tableLocation}.name`);
     const normalizedName = table.name.toLowerCase();
-    if (tableDefinitions.has(normalizedName)) fail(`${location}.name is duplicated: ${table.name}`);
+    if (tableDefinitions.has(normalizedName)) {
+      fail(`${tableLocation}.name is duplicated: ${table.name}`);
+    }
     if (!Array.isArray(table.columns) || table.columns.length === 0) {
-      fail(`${location}.columns must be a non-empty array.`);
+      fail(`${tableLocation}.columns must be a non-empty array.`);
     }
     const columns = new Set();
     table.columns.forEach((column, columnIndex) => {
-      const columnLocation = `${location}.columns[${columnIndex}]`;
+      const columnLocation = `${tableLocation}.columns[${columnIndex}]`;
       validateString(column.name, `${columnLocation}.name`);
       if (!supportedColumnTypes.has(column.type)) {
         fail(`${columnLocation}.type is unsupported: ${column.type}`);
@@ -252,9 +270,9 @@ function loadConfiguration() {
       columns.add(normalizedColumn);
     });
     if (table.projectIdEnv !== undefined) {
-      validateString(table.projectIdEnv, `${location}.projectIdEnv`, envNamePattern);
+      validateString(table.projectIdEnv, `${tableLocation}.projectIdEnv`, envNamePattern);
     }
-    tableDefinitions.set(normalizedName, table);
+    tableDefinitions.set(normalizedName, { ...entry, table, filePath });
   });
 
   const workflowIds = new Set();
@@ -285,6 +303,21 @@ function loadConfiguration() {
     for (const environment of entry.environments) {
       if (typeof entry.activeByEnvironment[environment] !== 'boolean') {
         fail(`${location}.activeByEnvironment.${environment} must be a boolean.`);
+      }
+    }
+    if (
+      !entry.importPolicyByEnvironment ||
+      Array.isArray(entry.importPolicyByEnvironment) ||
+      typeof entry.importPolicyByEnvironment !== 'object'
+    ) {
+      fail(`${location}.importPolicyByEnvironment must be an object.`);
+    }
+    for (const environment of entry.environments) {
+      const policy = entry.importPolicyByEnvironment[environment];
+      if (!supportedWorkflowImportPolicies.has(policy)) {
+        fail(
+          `${location}.importPolicyByEnvironment.${environment} must be update or skip.`,
+        );
       }
     }
 
@@ -361,11 +394,13 @@ function loadConfiguration() {
 
       const dataTableId = node.parameters?.dataTableId;
       if (node.type === 'n8n-nodes-base.dataTable' && dataTableId?.mode === 'name') {
-        const table = tableDefinitions.get(String(dataTableId.value).toLowerCase());
-        if (!table) fail(`${entry.file}: unmanaged Data Table ${dataTableId.value}.`);
+        const definition = tableDefinitions.get(String(dataTableId.value).toLowerCase());
+        if (!definition) fail(`${entry.file}: unmanaged Data Table ${dataTableId.value}.`);
         for (const environment of entry.environments) {
-          if (!table.environments.includes(environment)) {
-            fail(`${entry.file}: Data Table ${table.name} is unavailable in ${environment}.`);
+          if (!definition.environments.includes(environment)) {
+            fail(
+              `${entry.file}: Data Table ${definition.table.name} is unavailable in ${environment}.`,
+            );
           }
         }
       }
@@ -503,6 +538,12 @@ function resolveBooleanSetting(value, location, defaultValue) {
 function selectedWorkflows(config, environment) {
   return [...config.workflowDefinitions.values()].filter((entry) =>
     entry.environments.includes(environment),
+  );
+}
+
+function selectedDataTables(config, environment) {
+  return [...config.tableDefinitions.values()].filter((definition) =>
+    definition.environments.includes(environment),
   );
 }
 
@@ -723,9 +764,13 @@ function main() {
   if (command === 'workflow-rows') {
     for (const entry of selectedWorkflows(config, options.environment)) {
       process.stdout.write(
-        [entry.id, entry.name, entry.file, String(entry.activeByEnvironment[options.environment])].join(
-          '\t',
-        ) + '\n',
+        [
+          entry.id,
+          entry.name,
+          entry.file,
+          String(entry.activeByEnvironment[options.environment]),
+          entry.importPolicyByEnvironment[options.environment],
+        ].join('\t') + '\n',
       );
     }
     return;
@@ -737,6 +782,22 @@ function main() {
         [definition.key, definition.type, definition.idEnv, definition.nameEnv].join('\t') + '\n',
       );
     }
+    return;
+  }
+
+  if (command === 'render-datatables') {
+    if (!options.output) fail('--output is required.');
+    const tables = selectedDataTables(config, options.environment).map(
+      ({ key, table }) => ({
+        key,
+        name: table.name,
+        columns: table.columns,
+        ...(table.projectIdEnv ? { projectIdEnv: table.projectIdEnv } : {}),
+      }),
+    );
+    if (tables.length === 0) fail(`No Data Tables selected for ${options.environment}.`);
+    writeJson(options.output, { schemaVersion: 1, tables });
+    console.log(`Rendered ${tables.length} Data Table schema(s).`);
     return;
   }
 
@@ -763,9 +824,9 @@ function main() {
       return;
     }
 
-    const sanitized = restoreWorkflowValue(entry.workflow, actual, entry.mappings);
     if (command === 'sanitize-workflow') {
       if (!options.output) fail('--output is required.');
+      const sanitized = restoreWorkflowValue(entry.workflow, actual, entry.mappings);
       writeJson(options.output, {
         ...normalizeManagedWorkflow(sanitized),
         active: false,
@@ -780,6 +841,9 @@ function main() {
     ) {
       fail(`${entry.file}: workflow identity or active state mismatch.`);
     }
+    if (entry.importPolicyByEnvironment[options.environment] === 'skip') return;
+
+    const sanitized = restoreWorkflowValue(entry.workflow, actual, entry.mappings);
     const expected = normalizeManagedWorkflow(entry.workflow);
     const projected = projectActual(expected, normalizeManagedWorkflow(sanitized));
     if (stableStringify(expected) !== stableStringify(projected)) {

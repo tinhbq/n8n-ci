@@ -13,6 +13,7 @@ const desiredPath = path.join(directory, 'desired.json');
 const actualPath = path.join(directory, 'actual.json');
 const renderedPath = path.join(directory, 'rendered.json');
 const sanitizedPath = path.join(directory, 'sanitized.json');
+const datatablesPath = path.join(directory, 'datatables.json');
 
 function run(argumentsList, environment = {}) {
   return spawnSync(process.execPath, [tool, ...argumentsList], {
@@ -30,6 +31,23 @@ try {
   assert.strictEqual(rows.status, 0, rows.stderr);
   assert.match(rows.stdout, /daily-email-demo/);
   assert.doesNotMatch(rows.stdout, /write-log-data-table/);
+  const stagingRows = rows.stdout.trim().split('\n').map((line) => line.split('\t'));
+  assert.ok(stagingRows.every((row) => row.length === 5));
+  assert.ok(stagingRows.every((row) => row[4] === 'update'));
+
+  const renderDataTables = run([
+    'render-datatables',
+    '--environment=staging',
+    `--output=${datatablesPath}`,
+  ]);
+  assert.strictEqual(renderDataTables.status, 0, renderDataTables.stderr);
+  const renderedDataTables = JSON.parse(fs.readFileSync(datatablesPath, 'utf8'));
+  assert.strictEqual(renderedDataTables.schemaVersion, 1);
+  assert.deepStrictEqual(
+    renderedDataTables.tables.map((table) => table.key),
+    ['workflow-a', 'workflow-b'],
+  );
+  assert.ok(renderedDataTables.tables.every((table) => !('environments' in table)));
 
   const preflightEnvironment = {
     POSTGRES_PASSWORD: 'unit-test-postgres-password',
