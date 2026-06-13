@@ -1,0 +1,131 @@
+{
+  "id": "1-write-log-n8n-data-table.workflow",
+  "name": "1-write-log-n8n-data-table.workflow",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "52916f86-07d3-4b31-8ccc-f65a2149e891",
+      "name": "When Clicking Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        280,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  {\n    json: {\n      workflow_name: 'Worklog Data Table Test',\n      status: 'SUCCESS',\n      executed_at: $now.toISO(),\n      details: JSON.stringify({\n        message: 'Manual n8n Data Table write test',\n        execution_id: $execution.id,\n      }),\n    },\n  },\n];\n"
+      },
+      "id": "704d7a81-20bd-4fea-9784-52a304d16611",
+      "name": "Build Test Worklog",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "workflow_a",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_name": "={{ $json.workflow_name }}",
+            "status": "={{ $json.status }}",
+            "executed_at": "={{ $json.executed_at }}",
+            "details": "={{ $json.details }}"
+          },
+          "schema": [
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "executed_at",
+              "displayName": "executed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a45eb823-f49f-4b9d-b187-bc3dcaeb7200",
+      "name": "Write Test Worklog",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "When Clicking Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Build Test Worklog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Test Worklog": {
+      "main": [
+        [
+          {
+            "node": "Write Test Worklog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "staticData": null,
+  "tags": []
+}

@@ -59,7 +59,7 @@ Send Email
     |
 Generate Log
     |
-Write Log
+Write Log to Data Table
 ```
 
 The schedule uses the cron expression `0 9 * * *`, which runs every day at 09:00 in the workflow timezone.
@@ -80,17 +80,13 @@ The email node uses SMTP credential:
 smtp-hr-bot
 ```
 
-The log is written to:
+The log is inserted into the n8n Data Table:
 
 ```txt
-/logs/email-log.json
+workflow_a
 ```
 
-On the host machine, this becomes:
-
-```txt
-logs/email-log.json
-```
+The workflow stores its name, status, execution timestamp, and JSON-encoded details without an external database credential.
 
 ## API Health Check Demo
 
@@ -111,7 +107,7 @@ Call API With Header Auth
     |
 Generate API Log
     |
-Write API Log
+Write API Log to Data Table
 ```
 
 The schedule uses the cron expression `0 * * * *`, which runs every hour.
@@ -128,19 +124,15 @@ The HTTP Request node uses Header Auth credential:
 header-auth-demo
 ```
 
-This demonstrates how API credentials can be managed separately from workflow JSON. The credential itself is imported from environment variables by `scripts/import-credentials.sh`.
+This demonstrates how API credentials can be managed separately from workflow JSON. The credential itself is imported from environment variables by `scripts/n8n/import-credentials.sh`.
 
-The log is written to:
-
-```txt
-/logs/api-health-log.json
-```
-
-On the host machine, this becomes:
+The log is inserted into the n8n Data Table:
 
 ```txt
-logs/api-health-log.json
+workflow_b
 ```
+
+API response headers and the credential label are JSON-encoded in the String column `details`.
 
 ## Extension Pattern
 
@@ -150,9 +142,9 @@ To add a new workflow:
 2. Give the workflow a stable `id`, `name`, and `active` value.
 3. Register it in `workflows/workflows.manifest.json`.
 4. Add any required credentials to `credentials/*.placeholder.json`.
-5. Extend `scripts/import-credentials.sh` if the new workflow needs a new credential type.
-6. Run `./scripts/bootstrap.sh`.
-7. Run `./scripts/verify.sh`.
+5. Extend `scripts/n8n/import-credentials.sh` if the new workflow needs a new credential type.
+6. Run `./scripts/n8n/bootstrap.sh`.
+7. Run `./scripts/n8n/verify.sh`.
 
 The core rule:
 

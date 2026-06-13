@@ -6,18 +6,29 @@ validate:
   stage: validate
   image: alpine:3.20
   before_script:
-    - apk add --no-cache jq
+    - apk add --no-cache bash jq
   script:
     - echo "Validate workflow"
-    - jq -e '.workflows | length == 2' workflows/workflows.manifest.json
+    - jq -e '.workflows | length == 3' workflows/workflows.manifest.json
     - jq -e '.name == "Daily Email Demo"' workflows/daily-email.workflow.json
     - jq -e '.name == "API Health Check Demo"' workflows/api-health-check.workflow.json
+    - jq -e '.name == "Worklog Data Table Test"' workflows/worklog-data-table-test.workflow.json
     - jq -e '.nodes | length == 5' workflows/daily-email.workflow.json
     - jq -e '.nodes | length == 5' workflows/api-health-check.workflow.json
+    - jq -e '.nodes | length == 4' workflows/worklog-data-table-test.workflow.json
+    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/daily-email.workflow.json
+    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/api-health-check.workflow.json
+    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/worklog-data-table-test.workflow.json
+    - jq -e '.tables | length > 0' config/n8n/data-tables.json
+    - jq -e 'all(.tables[]; (.name | length > 0) and (.columns | length > 0))' config/n8n/data-tables.json
     - test -f docker-compose.yml
     - test -f credentials/smtp.placeholder.json
     - test -f credentials/header-auth.placeholder.json
-    - test -f scripts/import-credentials.sh
+    - test -f config/n8n/data-tables.json
+    - test -f scripts/n8n/create-data-tables.sh
+    - test -f scripts/n8n/apply-n8n-data-tables.js
+    - test -f scripts/n8n/import-credentials.sh
+    - bash -n scripts/n8n/*.sh
 
 deploy:
   stage: deploy
@@ -29,11 +40,11 @@ deploy:
     DOCKER_TLS_CERTDIR: ""
   before_script:
     - apk add --no-cache bash
-    - chmod +x scripts/*.sh
+    - chmod +x scripts/n8n/*.sh
   script:
     - docker compose up -d
-    - ./scripts/bootstrap.sh
-    - ./scripts/verify.sh
+    - ./scripts/n8n/bootstrap.sh
+    - ./scripts/n8n/verify.sh
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
       when: manual

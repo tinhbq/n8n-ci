@@ -19,7 +19,7 @@ HEADER_AUTH_CREDENTIAL_NAME="${HEADER_AUTH_CREDENTIAL_NAME:-header-auth-demo}"
 ALLOW_PLACEHOLDER_HEADER_AUTH="${ALLOW_PLACEHOLDER_HEADER_AUTH:-${ALLOW_PLACEHOLDER_SMTP}}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 docker_compose() {
@@ -179,13 +179,13 @@ if (invalid.length > 0) {
   console.error('  1. Edit .env and set real credential values.');
   console.error('  2. Recreate the n8n container so Docker reloads .env:');
   console.error('     docker compose up -d --force-recreate n8n');
-  console.error('  3. Run ./scripts/bootstrap.sh again.');
+  console.error('  3. Run ./scripts/n8n/bootstrap.sh again.');
   console.error('');
   console.error('For workflow-only bootstrap without credential import, run:');
-  console.error('  IMPORT_CREDENTIALS=false ./scripts/bootstrap.sh');
+  console.error('  IMPORT_CREDENTIALS=false ./scripts/n8n/bootstrap.sh');
   console.error('');
   console.error('For demo-only fake credentials, run:');
-  console.error('  ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh');
+  console.error('  ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh');
   process.exit(1);
 }
 

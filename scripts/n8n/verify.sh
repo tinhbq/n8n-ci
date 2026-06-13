@@ -17,11 +17,12 @@ SMTP_CREDENTIAL_NAME="${SMTP_CREDENTIAL_NAME:-smtp-hr-bot}"
 VERIFY_HEADER_AUTH_CREDENTIAL="${VERIFY_HEADER_AUTH_CREDENTIAL:-true}"
 HEADER_AUTH_CREDENTIAL_ID="${HEADER_AUTH_CREDENTIAL_ID:-header-auth-demo}"
 HEADER_AUTH_CREDENTIAL_NAME="${HEADER_AUTH_CREDENTIAL_NAME:-header-auth-demo}"
+DATA_TABLE_MANIFEST="${DATA_TABLE_MANIFEST:-config/n8n/data-tables.json}"
 N8N_SERVICE="${N8N_SERVICE:-n8n}"
 POSTGRES_SERVICE="${POSTGRES_SERVICE:-postgres}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 docker_compose() {
@@ -147,6 +148,11 @@ if (credential.type !== credentialType) {
 NODE
 }
 
+check_data_table() {
+  DATA_TABLE_MANIFEST="${DATA_TABLE_MANIFEST}" \
+    "${SCRIPT_DIR}/create-data-tables.sh" >/dev/null 2>&1
+}
+
 errors=()
 
 if ! check_healthy "${N8N_SERVICE}"; then
@@ -176,6 +182,10 @@ fi
 
 if [[ "${VERIFY_CREDENTIALS}" == "true" && "${VERIFY_HEADER_AUTH_CREDENTIAL}" == "true" ]] && ! check_credential "${HEADER_AUTH_CREDENTIAL_ID}" "${HEADER_AUTH_CREDENTIAL_NAME}" "httpHeaderAuth"; then
   errors+=("${HEADER_AUTH_CREDENTIAL_NAME} credential is missing or invalid")
+fi
+
+if ! check_data_table; then
+  errors+=("n8n Data Table manifest could not be applied")
 fi
 
 if (( ${#errors[@]} > 0 )); then

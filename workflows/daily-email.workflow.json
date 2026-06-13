@@ -83,7 +83,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const log = {\n  workflow: 'Daily Email Demo',\n  status: 'SUCCESS',\n  timestamp: $now.toISO(),\n};\n\nreturn [\n  {\n    json: log,\n    binary: {\n      data: {\n        data: Buffer.from(JSON.stringify(log, null, 2)).toString('base64'),\n        mimeType: 'application/json',\n        fileName: 'email-log.json',\n      },\n    },\n  },\n];\n"
+        "jsCode": "return [\n  {\n    json: {\n      workflow_name: 'Daily Email Demo',\n      status: 'SUCCESS',\n      executed_at: $now.toISO(),\n      details: JSON.stringify({\n        message: 'Email sent successfully',\n      }),\n    },\n  },\n];\n"
       },
       "id": "0750c738-6137-42f4-bd36-e49ebfcd209d",
       "name": "Generate Log",
@@ -96,13 +96,66 @@
     },
     {
       "parameters": {
-        "fileName": "/logs/email-log.json",
-        "dataPropertyName": "data"
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "workflow_a",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_name": "={{ $json.workflow_name }}",
+            "status": "={{ $json.status }}",
+            "executed_at": "={{ $json.executed_at }}",
+            "details": "={{ $json.details }}"
+          },
+          "schema": [
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "executed_at",
+              "displayName": "executed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
       },
       "id": "2a09c269-f5fd-43b1-bfdd-2978f0249cd0",
-      "name": "Write Log",
-      "type": "n8n-nodes-base.writeBinaryFile",
-      "typeVersion": 1,
+      "name": "Write Log to Data Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
       "position": [
         1280,
         300
@@ -147,7 +200,7 @@
       "main": [
         [
           {
-            "node": "Write Log",
+            "node": "Write Log to Data Table",
             "type": "main",
             "index": 0
           }

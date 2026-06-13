@@ -58,7 +58,7 @@ Nếu import trực tiếp, n8n sẽ không hiểu đây là credential hoàn ch
 File import thật được tạo tạm thời bởi:
 
 ```txt
-scripts/import-credentials.sh
+scripts/n8n/import-credentials.sh
 ```
 
 Script này đọc environment variables, tạo JSON đúng schema n8n, chạy `n8n import:credentials`, rồi xóa file tạm.
@@ -158,7 +158,7 @@ credentials/*.placeholder.json
     |
     | chứa giá trị thật
     v
-scripts/import-credentials.sh
+scripts/n8n/import-credentials.sh
     |
     | tạo credential JSON tạm trong container
     v
@@ -266,7 +266,7 @@ MY_API_HEADER_NAME: ${MY_API_HEADER_NAME:-X-API-Key}
 MY_API_HEADER_VALUE: ${MY_API_HEADER_VALUE:-}
 ```
 
-Bước 4: cập nhật `scripts/import-credentials.sh` để tạo credential:
+Bước 4: cập nhật `scripts/n8n/import-credentials.sh` để tạo credential:
 
 ```json
 {
@@ -279,7 +279,7 @@ Bước 4: cập nhật `scripts/import-credentials.sh` để tạo credential:
 }
 ```
 
-Bước 5: cập nhật `scripts/verify.sh` để kiểm tra credential tồn tại:
+Bước 5: cập nhật `scripts/n8n/verify.sh` để kiểm tra credential tồn tại:
 
 ```txt
 name: my-api-header

@@ -1,6 +1,12 @@
 {
   "workflows": [
     {
+      "id": "1-write-log-n8n-data-table.workflow",
+      "name": "1-write-log-n8n-data-table.workflow",
+      "file": "1-write-log-n8n-data-table.workflow.json",
+      "active": true
+    },
+    {
       "id": "daily-email-demo",
       "name": "Daily Email Demo",
       "file": "daily-email.workflow.json",

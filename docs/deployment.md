@@ -14,8 +14,8 @@ This project uses Docker Compose for a reproducible local n8n deployment backed 
 cp .env.example .env
 # Edit .env before starting the containers.
 docker compose up -d
-./scripts/bootstrap.sh
-./scripts/verify.sh
+./scripts/n8n/bootstrap.sh
+./scripts/n8n/verify.sh
 ```
 
 Before running `bootstrap.sh`, replace placeholder values in `.env`, especially:
@@ -37,23 +37,26 @@ On a new n8n instance, open `http://localhost:5678` and complete the owner accou
 
 ## Bootstrap Process
 
-`scripts/bootstrap.sh` performs the deployment bootstrap:
+`scripts/n8n/bootstrap.sh` performs the deployment bootstrap:
 
 1. Confirms the n8n and Postgres containers exist.
 2. Waits for both services to become healthy.
-3. Imports credentials from environment variables.
-4. Imports every workflow listed in `workflows/workflows.manifest.json`.
-5. Applies each workflow's `active` state from the manifest.
-6. Restarts n8n so active schedule triggers are loaded from the database.
-7. Exports each workflow from n8n and validates that it exists with the expected active state.
-8. Prints a deployment summary.
+3. Applies `config/n8n/data-tables.json` through `scripts/n8n/create-data-tables.sh` and n8n's own `DataTableService`.
+4. Imports credentials from environment variables.
+5. Imports every workflow listed in `workflows/workflows.manifest.json`.
+6. Applies each workflow's `active` state from the manifest.
+7. Restarts n8n so active schedule triggers are loaded from the database.
+8. Exports each workflow from n8n and validates that it exists with the expected active state.
+9. Prints a deployment summary.
+
+Data Tables are created through a temporary helper running inside the n8n container. No API key, bootstrap workflow, or direct SQL is used.
 
 Set `IMPORT_CREDENTIALS=false` only when you intentionally want to skip credential import.
 
 For demo-only practice without real SMTP or Header Auth secrets, run:
 
 ```bash
-ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh
+ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh
 ```
 
 This creates credential records with placeholder values. The workflows import successfully, but email sending and real Header Auth API calls are not expected to work.
@@ -63,7 +66,7 @@ This creates credential records with placeholder values. The workflows import su
 Import all configured credentials:
 
 ```bash
-./scripts/import-credentials.sh
+./scripts/n8n/import-credentials.sh
 ```
 
 The script creates a temporary file inside the n8n container and removes it after `n8n import:credentials` completes.
@@ -73,13 +76,13 @@ The script creates a temporary file inside the n8n container and removes it afte
 Import workflows from Git into n8n:
 
 ```bash
-./scripts/import-workflows.sh
+./scripts/n8n/import-workflows.sh
 ```
 
 Export workflows from n8n back into Git:
 
 ```bash
-./scripts/export-workflows.sh
+./scripts/n8n/export-workflows.sh
 ```
 
 Review exported workflow diffs before committing them.
@@ -95,7 +98,7 @@ workflows/workflows.manifest.json
 Run:
 
 ```bash
-./scripts/verify.sh
+./scripts/n8n/verify.sh
 ```
 
 The script prints `PASS` when:
@@ -106,6 +109,11 @@ The script prints `PASS` when:
 - Each workflow has the expected active state.
 - `smtp-hr-bot` exists as an SMTP credential.
 - `header-auth-demo` exists as a Header Auth credential.
+- Every n8n Data Table in `config/n8n/data-tables.json` exists with the expected columns and types.
+
+To add another table, update only `config/n8n/data-tables.json`. Missing columns are added automatically; type mismatches stop bootstrap without deleting existing data.
+
+The helper uses modules shipped inside the n8n image. Keep `N8N_IMAGE` pinned and rerun bootstrap verification when upgrading n8n.
 
 It prints `FAIL` and exits non-zero when any check fails.
 

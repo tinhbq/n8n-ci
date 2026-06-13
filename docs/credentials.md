@@ -7,7 +7,7 @@ smtp-hr-bot
 header-auth-demo
 ```
 
-Both credentials are created automatically by `scripts/import-credentials.sh`.
+Both credentials are created automatically by `scripts/n8n/import-credentials.sh`.
 
 ## Required Environment Variables
 
@@ -39,7 +39,7 @@ API_HEALTHCHECK_URL=https://httpbin.org/headers
 Run:
 
 ```bash
-./scripts/import-credentials.sh
+./scripts/n8n/import-credentials.sh
 ```
 
 The script:
@@ -90,7 +90,7 @@ If you need multiple headers, use n8n Custom Auth instead of Header Auth.
 For local practice, you can create credential records without real SMTP or API values:
 
 ```bash
-ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh
+ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh
 ```
 
 This imports credentials with placeholder values from `.env.example`. It is useful for learning the Git, Docker, bootstrap, and CI/CD flow. Nodes that depend on those credentials will fail at runtime until real values are configured.

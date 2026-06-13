@@ -5,7 +5,7 @@ Bootstrap layer là lớp khởi tạo deployment. Nó không phải là workflo
 File chính:
 
 ```txt
-scripts/bootstrap.sh
+scripts/n8n/bootstrap.sh
 ```
 
 Flow tổng quát:
@@ -14,6 +14,8 @@ Flow tổng quát:
 Kiểm tra containers
     |
 Chờ services healthy
+    |
+Apply config/n8n/data-tables.json
     |
 Import credentials
     |
@@ -84,7 +86,7 @@ IMPORT_CREDENTIALS="${IMPORT_CREDENTIALS:-true}"
 Ví dụ override:
 
 ```bash
-IMPORT_CREDENTIALS=false ./scripts/bootstrap.sh
+IMPORT_CREDENTIALS=false ./scripts/n8n/bootstrap.sh
 ```
 
 Pattern này giúp script dễ chạy local nhưng vẫn linh hoạt trong CI/CD.
@@ -153,12 +155,37 @@ Deployment sẽ không tiếp tục cho đến khi cả hai service sẵn sàng.
 
 Điều này tránh race condition, ví dụ import workflow trước khi n8n kết nối Postgres xong.
 
-## 7. Import Credential
+## 7. Tạo n8n Data Tables
+
+Việc tạo Data Tables được tách sang:
+
+```txt
+scripts/n8n/create-data-tables.sh
+```
+
+Script đọc file:
+
+```txt
+config/n8n/data-tables.json
+```
+
+Shell script copy tạm `scripts/n8n/apply-n8n-data-tables.js` vào container n8n. Helper này khởi tạo backend modules và dùng chính `DataTableService` của n8n để:
+
+- Table chưa tồn tại thì tạo mới.
+- Column còn thiếu thì thêm mới.
+- Column đã tồn tại thì kiểm tra đúng type.
+- Không tự xóa table hoặc column ngoài manifest.
+
+Muốn thêm table mới chỉ cần thêm một object vào mảng `tables` trong file JSON. Không cần API key, không tạo hoặc import workflow bootstrap, và không ghi SQL trực tiếp.
+
+Helper được xóa khỏi container sau khi chạy xong. Vì helper dùng module có sẵn trong image n8n, nên pin `N8N_IMAGE` và chạy lại bootstrap/verify khi nâng cấp n8n.
+
+## 8. Import Credential
 
 Credential import được tách sang:
 
 ```txt
-scripts/import-credentials.sh
+scripts/n8n/import-credentials.sh
 ```
 
 Script đó làm các việc:
@@ -194,17 +221,17 @@ Còn SMTP password thật và Header Auth value thật thì đến từ environm
 Nếu chỉ muốn demo mà chưa có SMTP thật, có thể chạy:
 
 ```bash
-ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh
+ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh
 ```
 
 Lệnh này tạo credential records với placeholder values. Workflow và credentials có thể được import và verify về mặt cấu trúc, nhưng các node dùng credentials đó sẽ không authenticate được với service thật.
 
-## 8. Import Workflow
+## 9. Import Workflow
 
 Workflow import được tách sang:
 
 ```txt
-scripts/import-workflows.sh
+scripts/n8n/import-workflows.sh
 ```
 
 Script này đọc:
@@ -219,15 +246,16 @@ và import từng workflow file được liệt kê trong:
 /files/workflows
 ```
 
-Với mỗi workflow, script apply active state từ manifest:
+Với mỗi workflow, script apply trạng thái publish từ manifest:
 
 ```bash
-n8n update:workflow --id=<workflow-id> --active=<true-or-false>
+n8n publish:workflow --id=<workflow-id>
+n8n unpublish:workflow --id=<workflow-id>
 ```
 
 Sau khi import và activate, script restart n8n để schedule triggers đang active được load lại từ database.
 
-## 9. Validate Sau Khi Import
+## 10. Validate Sau Khi Import
 
 Bootstrap không chỉ tin rằng command import đã chạy là thành công.
 
@@ -245,7 +273,7 @@ Sau đó kiểm tra:
 
 Đây là best practice trong CI/CD. Deployment script nên verify final state, không chỉ chạy command.
 
-## 10. Deployment Summary
+## 11. Deployment Summary
 
 Cuối cùng, bootstrap in summary:
 
@@ -254,9 +282,9 @@ Deployment summary
   Workflow manifest: workflows/workflows.manifest.json
   SMTP Credential: smtp-hr-bot
   Header Auth Credential: header-auth-demo
+  Data Table manifest: config/n8n/data-tables.json
   Status: workflows imported and validated
   n8n URL: http://localhost:5678
-  Log files: ./logs/email-log.json, ./logs/api-health-log.json
 ```
 
 Summary giúp người vận hành thấy kết quả deployment rõ ràng.

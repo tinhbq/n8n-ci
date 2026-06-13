@@ -12,7 +12,7 @@ WORKFLOW_MANIFEST="${WORKFLOW_MANIFEST:-workflows/workflows.manifest.json}"
 CONTAINER_WORKFLOW_DIR="${CONTAINER_WORKFLOW_DIR:-/files/workflows}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 docker_compose() {
@@ -111,9 +111,13 @@ for manifest_line in "${manifest_lines[@]}"; do
   docker_compose exec -T "${N8N_SERVICE}" n8n import:workflow \
     --input="${CONTAINER_WORKFLOW_DIR}/${workflow_file}"
 
-  docker_compose exec -T "${N8N_SERVICE}" n8n update:workflow \
-    --id="${workflow_id}" \
-    --active="${workflow_active}"
+  if [[ "${workflow_active}" == "true" ]]; then
+    docker_compose exec -T "${N8N_SERVICE}" n8n publish:workflow \
+      --id="${workflow_id}"
+  else
+    docker_compose exec -T "${N8N_SERVICE}" n8n unpublish:workflow \
+      --id="${workflow_id}"
+  fi
 
   printf 'Imported workflow: %s (%s, active=%s)\n' "${workflow_name}" "${workflow_id}" "${workflow_active}"
 done

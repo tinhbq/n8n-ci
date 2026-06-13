@@ -3,7 +3,7 @@
 Tài liệu này giải thích file:
 
 ```txt
-scripts/import-workflows.sh
+scripts/n8n/import-workflows.sh
 ```
 
 Mục tiêu của script này là import tất cả workflow được khai báo trong:
@@ -291,12 +291,16 @@ n8n CLI sẽ đọc file JSON và lưu workflow vào database.
 
 ## 11. Apply Active State
 
-Sau import, script apply active state từ manifest:
+Sau import, script apply trạng thái publish từ manifest:
 
 ```bash
-docker_compose exec -T "${N8N_SERVICE}" n8n update:workflow \
-  --id="${workflow_id}" \
-  --active="${workflow_active}"
+if [[ "${workflow_active}" == "true" ]]; then
+  docker_compose exec -T "${N8N_SERVICE}" n8n publish:workflow \
+    --id="${workflow_id}"
+else
+  docker_compose exec -T "${N8N_SERVICE}" n8n unpublish:workflow \
+    --id="${workflow_id}"
+fi
 ```
 
 Nếu manifest ghi:
@@ -315,7 +319,7 @@ Nếu manifest ghi:
 
 script sẽ để workflow inactive.
 
-Lưu ý: n8n có cảnh báo `update:workflow` deprecated và gợi ý `publish:workflow`. Hiện project vẫn dùng `update:workflow` để giữ logic đơn giản và tương thích với active state trong manifest.
+Project dùng `publish:workflow` và `unpublish:workflow`, phù hợp với n8n 2.x và đảm bảo webhook/schedule được đăng ký vào runtime sau khi restart.
 
 ## 12. Restart n8n
 
@@ -340,7 +344,7 @@ Trong CI/CD, đây là bước thực dụng để tránh workflow đã active t
 Khi chạy:
 
 ```bash
-./scripts/import-workflows.sh
+./scripts/n8n/import-workflows.sh
 ```
 
 Bạn nên thấy:
@@ -400,8 +404,8 @@ Bước 3: thêm vào manifest:
 Bước 4: chạy:
 
 ```bash
-./scripts/import-workflows.sh
-./scripts/verify.sh
+./scripts/n8n/import-workflows.sh
+./scripts/n8n/verify.sh
 ```
 
 ## 15. Checklist Khi Debug
@@ -429,13 +433,13 @@ docker compose exec -T n8n sh -lc 'ls -1 /files/workflows'
 4. Chạy import riêng:
 
 ```bash
-./scripts/import-workflows.sh
+./scripts/n8n/import-workflows.sh
 ```
 
 5. Chạy verify:
 
 ```bash
-./scripts/verify.sh
+./scripts/n8n/verify.sh
 ```
 
 6. Refresh n8n UI.

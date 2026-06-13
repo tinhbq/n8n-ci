@@ -19,7 +19,7 @@ N8N_SERVICE="${N8N_SERVICE:-n8n}"
 POSTGRES_SERVICE="${POSTGRES_SERVICE:-postgres}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 docker_compose() {
@@ -160,6 +160,9 @@ info "Waiting for healthy services."
 wait_for_healthy "${POSTGRES_SERVICE}" 120
 wait_for_healthy "${N8N_SERVICE}" 180
 
+info "Applying n8n Data Table manifest."
+"${SCRIPT_DIR}/create-data-tables.sh"
+
 if [[ "${IMPORT_CREDENTIALS}" == "true" ]]; then
   info "Importing credentials."
   "${SCRIPT_DIR}/import-credentials.sh"
@@ -179,8 +182,8 @@ Deployment summary
   Workflow manifest: ${WORKFLOW_MANIFEST}
   SMTP Credential: ${SMTP_CREDENTIAL_NAME} (IMPORT_SMTP_CREDENTIAL=${IMPORT_SMTP_CREDENTIAL})
   Header Auth Credential: ${HEADER_AUTH_CREDENTIAL_NAME} (IMPORT_HEADER_AUTH_CREDENTIAL=${IMPORT_HEADER_AUTH_CREDENTIAL})
+  Data Table manifest: ${DATA_TABLE_MANIFEST:-config/n8n/data-tables.json}
   Status: workflows imported and validated
   n8n URL: ${N8N_PROTOCOL:-http}://${N8N_HOST:-localhost}:${N8N_PORT:-5678}
-  Log files: ./logs/email-log.json, ./logs/api-health-log.json
 
 SUMMARY

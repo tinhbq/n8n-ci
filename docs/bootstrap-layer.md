@@ -5,7 +5,7 @@ Bootstrap layer is the deployment initialization layer. It is not an n8n workflo
 Main file:
 
 ```txt
-scripts/bootstrap.sh
+scripts/n8n/bootstrap.sh
 ```
 
 Overall flow:
@@ -14,6 +14,8 @@ Overall flow:
 Check containers
     |
 Wait healthy
+    |
+Create workflow log table
     |
 Import credentials
     |
@@ -84,7 +86,7 @@ This means:
 Example override:
 
 ```bash
-IMPORT_CREDENTIALS=false ./scripts/bootstrap.sh
+IMPORT_CREDENTIALS=false ./scripts/n8n/bootstrap.sh
 ```
 
 This style makes the script easy to run locally and flexible enough for CI/CD.
@@ -153,12 +155,30 @@ The deployment does not continue until both services are ready.
 
 This avoids race conditions such as importing workflows before n8n has connected to Postgres.
 
-## 7. Credential Import
+## 7. n8n Data Table Creation
+
+Data table creation is delegated to:
+
+```txt
+scripts/n8n/create-data-tables.sh
+```
+
+The script reads:
+
+```txt
+config/n8n/data-tables.json
+```
+
+The shell script copies `scripts/n8n/apply-n8n-data-tables.js` to a temporary path in the running n8n container. The helper initializes n8n's own backend modules and `DataTableService`, then creates missing tables, adds missing columns, and validates existing column types. Existing tables and columns not listed in the manifest are not deleted.
+
+Adding more tables only requires another object in the JSON manifest. No API key, bootstrap workflow, or direct SQL is used.
+
+## 8. Credential Import
 
 Credential import is delegated to:
 
 ```txt
-scripts/import-credentials.sh
+scripts/n8n/import-credentials.sh
 ```
 
 That script:
@@ -194,17 +214,17 @@ The real SMTP password and Header Auth value come from environment variables.
 For demo-only practice without real SMTP, you can run:
 
 ```bash
-ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/bootstrap.sh
+ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh
 ```
 
 This creates credential records with placeholder values. The workflow and credentials can be imported and verified structurally, but nodes that use those credentials will not authenticate against real services.
 
-## 8. Workflow Import
+## 9. Workflow Import
 
 Workflow import is delegated to:
 
 ```txt
-scripts/import-workflows.sh
+scripts/n8n/import-workflows.sh
 ```
 
 It reads:
@@ -219,15 +239,16 @@ and imports each listed workflow file from:
 /files/workflows
 ```
 
-For each workflow, it applies the active state from the manifest:
+For each workflow, it applies the published state from the manifest:
 
 ```bash
-n8n update:workflow --id=<workflow-id> --active=<true-or-false>
+n8n publish:workflow --id=<workflow-id>
+n8n unpublish:workflow --id=<workflow-id>
 ```
 
 After importing and activating, it restarts n8n so active schedule triggers are loaded from the database.
 
-## 9. Validate After Import
+## 10. Validate After Import
 
 Bootstrap does not trust the import command blindly.
 
@@ -245,7 +266,7 @@ Then it checks:
 
 This is a CI/CD best practice. A deployment script should verify the final state, not only run commands.
 
-## 10. Deployment Summary
+## 11. Deployment Summary
 
 At the end, bootstrap prints a summary:
 
@@ -254,9 +275,9 @@ Deployment summary
   Workflow manifest: workflows/workflows.manifest.json
   SMTP Credential: smtp-hr-bot
   Header Auth Credential: header-auth-demo
+  Data Table manifest: config/n8n/data-tables.json
   Status: workflows imported and validated
   n8n URL: http://localhost:5678
-  Log files: ./logs/email-log.json, ./logs/api-health-log.json
 ```
 
 This gives the operator a clear result after deployment.
