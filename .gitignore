@@ -1,10 +1,28 @@
 .env
-.env.*
+.env.dev
+.env.staging
+.env.prod
+.env.local
+.env.*.local
 !.env.example
+!.env.dev.example
+!.env.staging.example
+!.env.prod.example
+
+secrets/
+.n8n/
+node_modules/
 
 logs/*
 !logs/.gitkeep
 
+backups/*
+!backups/.gitkeep
+postgres/backup/*
+!postgres/backup/.gitkeep
+
 *.log
-.n8n/
-node_modules/
+*.dump
+*.backup
+*.decrypted.json
+credentials*.json

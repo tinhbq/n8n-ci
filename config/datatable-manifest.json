@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "name": "workflow_a",
+      "environments": [
+        "dev",
+        "staging",
+        "prod"
+      ],
+      "columns": [
+        {
+          "name": "workflow_name",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "executed_at",
+          "type": "date"
+        },
+        {
+          "name": "details",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "workflow_b",
+      "environments": [
+        "dev",
+        "staging",
+        "prod"
+      ],
+      "columns": [
+        {
+          "name": "workflow_name",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "executed_at",
+          "type": "date"
+        },
+        {
+          "name": "details",
+          "type": "string"
+        }
+      ]
+    }
+  ]
+}

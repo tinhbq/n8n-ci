@@ -1,30 +1,46 @@
+name: ${COMPOSE_PROJECT_NAME:-n8n-${DEPLOY_ENV:-dev}}
+
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
-    container_name: n8n-cicd-postgres
+    image: postgres:16.9-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-n8n}
       POSTGRES_USER: ${POSTGRES_USER:-n8n}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      INITIALIZE_BUSINESS_DB: ${INITIALIZE_BUSINESS_DB:-true}
+      BUSINESS_DB_NAME: ${BUSINESS_DB_NAME:-business}
+      BUSINESS_DB_USER: ${BUSINESS_DB_USER:-business_app}
+      BUSINESS_DB_PASSWORD: ${BUSINESS_DB_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - database
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
       interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 12
       start_period: 20s
 
   n8n:
-    image: ${N8N_IMAGE:-n8nio/n8n:2.25.7}
-    container_name: n8n-cicd
+    image: n8nio/n8n:2.25.7
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "${N8N_PORT:-5678}:5678"
+    env_file:
+      - path: ${N8N_ENV_FILE:-.env}
+        required: false
     environment:
       DB_TYPE: postgresdb
       DB_POSTGRESDB_HOST: postgres
@@ -32,20 +48,34 @@ services:
       DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
       DB_POSTGRESDB_USER: ${POSTGRES_USER:-n8n}
       DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_POSTGRESDB_CONNECTION_TIMEOUT: ${DB_POSTGRESDB_CONNECTION_TIMEOUT:-20000}
+      DB_POSTGRESDB_IDLE_CONNECTION_TIMEOUT: ${DB_POSTGRESDB_IDLE_CONNECTION_TIMEOUT:-30000}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PORT: 5678
       N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
       WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678/}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://localhost:5678/}
       GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Ho_Chi_Minh}
       TZ: ${GENERIC_TIMEZONE:-Asia/Ho_Chi_Minh}
       N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_PERSONALIZATION_ENABLED: "false"
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
-      N8N_RUNNERS_ENABLED: "true"
-      SMTP_CREDENTIAL_ID: ${SMTP_CREDENTIAL_ID:-smtp-hr-bot}
-      SMTP_CREDENTIAL_NAME: ${SMTP_CREDENTIAL_NAME:-smtp-hr-bot}
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?N8N_RUNNERS_AUTH_TOKEN is required}
+      N8N_NATIVE_PYTHON_RUNNER: "true"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      EXECUTIONS_DATA_PRUNE: ${EXECUTIONS_DATA_PRUNE:-true}
+      EXECUTIONS_DATA_MAX_AGE: ${EXECUTIONS_DATA_MAX_AGE:-336}
+      DEPLOY_ENV: ${DEPLOY_ENV:-dev}
+      N8N_IMPORT_PROJECT_ID: ${N8N_IMPORT_PROJECT_ID:-}
+      N8N_IMPORT_USER_ID: ${N8N_IMPORT_USER_ID:-}
+      IMPORT_SMTP_CREDENTIAL: ${IMPORT_SMTP_CREDENTIAL:-true}
+      ALLOW_PLACEHOLDER_SMTP: ${ALLOW_PLACEHOLDER_SMTP:-false}
+      SMTP_CREDENTIAL_ID: ${SMTP_CREDENTIAL_ID:-}
+      SMTP_CREDENTIAL_NAME: ${SMTP_CREDENTIAL_NAME:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -54,21 +84,51 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
-      HEADER_AUTH_CREDENTIAL_ID: ${HEADER_AUTH_CREDENTIAL_ID:-header-auth-demo}
-      HEADER_AUTH_CREDENTIAL_NAME: ${HEADER_AUTH_CREDENTIAL_NAME:-header-auth-demo}
-      HEADER_AUTH_HEADER_NAME: ${HEADER_AUTH_HEADER_NAME:-X-Demo-Api-Key}
-      HEADER_AUTH_HEADER_VALUE: ${HEADER_AUTH_HEADER_VALUE:-replace-with-header-auth-value}
-      API_HEALTHCHECK_URL: ${API_HEALTHCHECK_URL:-https://httpbin.org/headers}
+      IMPORT_HEADER_AUTH_CREDENTIAL: ${IMPORT_HEADER_AUTH_CREDENTIAL:-true}
+      ALLOW_PLACEHOLDER_HEADER_AUTH: ${ALLOW_PLACEHOLDER_HEADER_AUTH:-false}
+      HEADER_AUTH_CREDENTIAL_ID: ${HEADER_AUTH_CREDENTIAL_ID:-}
+      HEADER_AUTH_CREDENTIAL_NAME: ${HEADER_AUTH_CREDENTIAL_NAME:-}
+      HEADER_AUTH_HEADER_NAME: ${HEADER_AUTH_HEADER_NAME:-}
+      HEADER_AUTH_HEADER_VALUE: ${HEADER_AUTH_HEADER_VALUE:-}
+      API_HEALTHCHECK_URL: ${API_HEALTHCHECK_URL:-}
     volumes:
       - n8n_data:/home/node/.n8n
-      - ./workflows:/files/workflows:rw
-      - ./credentials:/files/credentials:ro
+      - ./n8n-workflows:/files/n8n-workflows:ro
+      - ./n8n-credentials:/files/n8n-credentials:ro
+      - ./n8n-datatables:/files/n8n-datatables:ro
+      - ./config:/files/config:ro
+      - ./scripts:/files/scripts:ro
+      - ./docker-compose.yml:/files/docker-compose.yml:ro
+      - ./backups:/files/backups:rw
+    networks:
+      - default
+      - database
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:5678/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      test:
+        - CMD-SHELL
+        - 'node -e "fetch(''http://127.0.0.1:5678/healthz'').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"'
       interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 18
       start_period: 30s
+
+  task-runners:
+    image: n8nio/runners:2.25.7
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      n8n:
+        condition: service_healthy
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?N8N_RUNNERS_AUTH_TOKEN is required}
+    networks:
+      - default
+
+networks:
+  database:
+    internal: true
 
 volumes:
   n8n_data:

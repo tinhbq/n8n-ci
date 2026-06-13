@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const tool = path.join(__dirname, 'config-tool.js');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-config-tool-'));
+const desiredPath = path.join(directory, 'desired.json');
+const actualPath = path.join(directory, 'actual.json');
+const renderedPath = path.join(directory, 'rendered.json');
+
+function run(argumentsList, environment = {}) {
+  return spawnSync(process.execPath, [tool, ...argumentsList], {
+    cwd: path.resolve(__dirname, '..'),
+    encoding: 'utf8',
+    env: { ...process.env, ...environment },
+  });
+}
+
+try {
+  const validate = run(['validate']);
+  assert.strictEqual(validate.status, 0, validate.stderr);
+
+  const rows = run(['workflow-rows', '--environment=staging']);
+  assert.strictEqual(rows.status, 0, rows.stderr);
+  assert.match(rows.stdout, /daily-email-demo/);
+  assert.doesNotMatch(rows.stdout, /write-log-data-table/);
+
+  const preflightEnvironment = {
+    POSTGRES_PASSWORD: 'unit-test-postgres-password',
+    N8N_ENCRYPTION_KEY: 'unit-test-encryption-key-32-characters',
+    N8N_RUNNERS_AUTH_TOKEN: 'unit-test-runner-token-32-characters',
+    INITIALIZE_BUSINESS_DB: 'false',
+    WEBHOOK_URL: 'http://localhost:5678/',
+    N8N_EDITOR_BASE_URL: 'http://localhost:5678/',
+    N8N_SECURE_COOKIE: 'false',
+    IMPORT_SMTP_CREDENTIAL: 'true',
+    ALLOW_PLACEHOLDER_SMTP: 'false',
+    SMTP_CREDENTIAL_ID: 'unit-smtp-id',
+    SMTP_CREDENTIAL_NAME: 'Unit SMTP',
+    SMTP_HOST: 'smtp.local.invalid',
+    SMTP_PORT: '587',
+    SMTP_SECURE: 'false',
+    SMTP_DISABLE_STARTTLS: 'false',
+    SMTP_USER: 'automation@local.invalid',
+    SMTP_PASSWORD: 'unit-test-smtp-password',
+    SMTP_FROM_EMAIL: 'automation@local.invalid',
+    IMPORT_HEADER_AUTH_CREDENTIAL: 'true',
+    ALLOW_PLACEHOLDER_HEADER_AUTH: 'false',
+    HEADER_AUTH_CREDENTIAL_ID: 'unit-header-id',
+    HEADER_AUTH_CREDENTIAL_NAME: 'Unit Header',
+    HEADER_AUTH_HEADER_NAME: 'X-Api-Key',
+    HEADER_AUTH_HEADER_VALUE: 'unit-test-api-key',
+    API_HEALTHCHECK_URL: 'https://api.local.invalid/health',
+  };
+  const preflight = run(
+    ['preflight', '--environment=dev'],
+    preflightEnvironment,
+  );
+  assert.strictEqual(preflight.status, 0, preflight.stderr);
+
+  const insecureProduction = run(
+    ['preflight', '--environment=prod'],
+    preflightEnvironment,
+  );
+  assert.strictEqual(insecureProduction.status, 2, insecureProduction.stderr);
+  assert.match(insecureProduction.stderr, /must use HTTPS in production/);
+
+  const desired = {
+    id: 'test',
+    name: 'Test',
+    nodes: [{ id: 'node', parameters: {} }],
+    connections: {},
+    settings: {},
+  };
+  fs.writeFileSync(desiredPath, JSON.stringify(desired));
+  fs.writeFileSync(actualPath, JSON.stringify([{ ...desired, active: true, versionId: 'ignored' }]));
+
+  const equal = run([
+    'compare-workflow',
+    `--desired=${desiredPath}`,
+    `--actual=${actualPath}`,
+  ]);
+  assert.strictEqual(equal.status, 0, equal.stderr);
+
+  const changed = [{ ...desired, name: 'Changed' }];
+  fs.writeFileSync(actualPath, JSON.stringify(changed));
+  const different = run([
+    'compare-workflow',
+    `--desired=${desiredPath}`,
+    `--actual=${actualPath}`,
+  ]);
+  assert.strictEqual(different.status, 1, different.stderr);
+
+  const workflowEnvironment = {
+    SMTP_CREDENTIAL_ID: 'private-smtp-id',
+    SMTP_CREDENTIAL_NAME: 'Private SMTP',
+    SMTP_FROM_EMAIL: 'automation@company.test',
+  };
+  const render = run(
+    [
+      'render-workflow',
+      '--environment=staging',
+      '--file=daily-email.workflow.json',
+      `--input=${path.resolve(__dirname, '..', 'n8n-workflows', 'daily-email.workflow.json')}`,
+      `--output=${renderedPath}`,
+    ],
+    workflowEnvironment,
+  );
+  assert.strictEqual(render.status, 0, render.stderr);
+  const rendered = JSON.parse(fs.readFileSync(renderedPath, 'utf8'));
+  assert.strictEqual(rendered.active, false);
+  assert.match(JSON.stringify(rendered), /private-smtp-id/);
+  assert.doesNotMatch(JSON.stringify(rendered), /__SMTP_PRIMARY_ID__/);
+
+  const verify = run(
+    [
+      'verify-workflow',
+      '--environment=staging',
+      '--file=daily-email.workflow.json',
+      `--input=${renderedPath}`,
+    ],
+    workflowEnvironment,
+  );
+  assert.strictEqual(verify.status, 0, verify.stderr);
+
+  rendered.nodes[0].name = 'Drifted Trigger';
+  fs.writeFileSync(renderedPath, JSON.stringify(rendered));
+  const drift = run(
+    [
+      'verify-workflow',
+      '--environment=staging',
+      '--file=daily-email.workflow.json',
+      `--input=${renderedPath}`,
+    ],
+    workflowEnvironment,
+  );
+  assert.strictEqual(drift.status, 2, drift.stderr);
+  assert.match(drift.stderr, /drifted from Git/);
+
+  console.log('PASS: config-tool tests');
+} finally {
+  fs.rmSync(directory, { recursive: true, force: true });
+}

@@ -1,136 +1,105 @@
-# Deployment
-
-This project uses Docker Compose for a reproducible local n8n deployment backed by Postgres.
+# Deployment Runbook
 
 ## Prerequisites
 
-- Docker Engine
-- Docker Compose v2 or `docker-compose`
-- Bash-compatible shell
+- Docker Engine with Docker Compose v2
+- Bash 4+ (Linux or Git Bash on Windows)
+- Node.js 18+ on the deployment host for repository validation
+- An initialized n8n owner, or a private `N8N_IMPORT_PROJECT_ID` /
+  `N8N_IMPORT_USER_ID`
 
-## Local Deployment
+Use only one ownership variable. Prefer a project ID for production.
 
-```bash
-cp .env.example .env
-# Edit .env before starting the containers.
-docker compose up -d
-./scripts/n8n/bootstrap.sh
-./scripts/n8n/verify.sh
-```
+## Environment Setup
 
-Before running `bootstrap.sh`, replace placeholder values in `.env`, especially:
-
-```txt
-POSTGRES_PASSWORD
-N8N_ENCRYPTION_KEY
-SMTP_HOST
-SMTP_PORT
-SMTP_USER
-SMTP_PASSWORD
-SMTP_FROM_EMAIL
-HEADER_AUTH_HEADER_NAME
-HEADER_AUTH_HEADER_VALUE
-API_HEALTHCHECK_URL
-```
-
-On a new n8n instance, open `http://localhost:5678` and complete the owner account setup before importing credentials.
-
-## Bootstrap Process
-
-`scripts/n8n/bootstrap.sh` performs the deployment bootstrap:
-
-1. Confirms the n8n and Postgres containers exist.
-2. Waits for both services to become healthy.
-3. Applies `config/n8n/data-tables.json` through `scripts/n8n/create-data-tables.sh` and n8n's own `DataTableService`.
-4. Imports credentials from environment variables.
-5. Imports every workflow listed in `workflows/workflows.manifest.json`.
-6. Applies each workflow's `active` state from the manifest.
-7. Restarts n8n so active schedule triggers are loaded from the database.
-8. Exports each workflow from n8n and validates that it exists with the expected active state.
-9. Prints a deployment summary.
-
-Data Tables are created through a temporary helper running inside the n8n container. No API key, bootstrap workflow, or direct SQL is used.
-
-Set `IMPORT_CREDENTIALS=false` only when you intentionally want to skip credential import.
-
-For demo-only practice without real SMTP or Header Auth secrets, run:
+Create an ignored environment file from the matching example:
 
 ```bash
-ALLOW_PLACEHOLDER_SMTP=true ALLOW_PLACEHOLDER_HEADER_AUTH=true ./scripts/n8n/bootstrap.sh
+cp .env.dev.example .env.dev
+cp .env.staging.example .env.staging
+cp .env.prod.example .env.prod
 ```
 
-This creates credential records with placeholder values. The workflows import successfully, but email sending and real Header Auth API calls are not expected to work.
+Do not commit these files. In CI, define the same values as protected and masked variables;
+an environment file is optional when all values are injected into the runner process.
 
-## Credential Import
-
-Import all configured credentials:
+## Deploy
 
 ```bash
-./scripts/n8n/import-credentials.sh
+DEPLOY_ENV=dev bash scripts/bootstrap.sh
+DEPLOY_ENV=staging bash scripts/bootstrap.sh
+DEPLOY_ENV=prod bash scripts/bootstrap.sh
 ```
 
-The script creates a temporary file inside the n8n container and removes it after `n8n import:credentials` completes.
+The operation is idempotent:
 
-## Workflow Import and Export
+- runtime configuration is rejected before services start when secrets are placeholders;
+- Compose reuses environment-specific named volumes and project names.
+- Credentials with the same private ID are updated.
+- Existing Data Tables are reused and missing columns are added.
+- Unchanged workflows are not imported.
+- Publish state is reconciled from the manifest.
+- n8n restarts only when workflow content or publish state changes.
 
-Import workflows from Git into n8n:
+`verify.sh` is read-only and fails on unhealthy services, missing credentials, Data Table
+schema errors, workflow drift, or incorrect publish state.
+
+## Export
+
+Export workflow changes made in the UI:
 
 ```bash
-./scripts/n8n/import-workflows.sh
+DEPLOY_ENV=dev bash scripts/export-workflows.sh
 ```
 
-Export workflows from n8n back into Git:
+The export is sanitized back to placeholders before it reaches the repository. Review the
+Git diff and run:
 
 ```bash
-./scripts/n8n/export-workflows.sh
+bash scripts/validate-workflows.sh
 ```
 
-Review exported workflow diffs before committing them.
-
-Workflow import and export are manifest-driven. To add another workflow, register it in:
-
-```txt
-workflows/workflows.manifest.json
-```
-
-## Verification
-
-Run:
+Credential exports are encrypted backups, not source configuration:
 
 ```bash
-./scripts/n8n/verify.sh
+DEPLOY_ENV=prod bash scripts/export-credentials.sh
 ```
 
-The script prints `PASS` when:
+Never use `n8n export:credentials --decrypted` in CI or a shared workstation.
 
-- n8n is healthy.
-- Postgres is healthy.
-- Every workflow in `workflows/workflows.manifest.json` exists in n8n.
-- Each workflow has the expected active state.
-- `smtp-hr-bot` exists as an SMTP credential.
-- `header-auth-demo` exists as a Header Auth credential.
-- Every n8n Data Table in `config/n8n/data-tables.json` exists with the expected columns and types.
+## Backup
 
-To add another table, update only `config/n8n/data-tables.json`. Missing columns are added automatically; type mismatches stop bootstrap without deleting existing data.
+```bash
+DEPLOY_ENV=prod bash scripts/backup.sh
+```
 
-The helper uses modules shipped inside the n8n image. Keep `N8N_IMAGE` pinned and rerun bootstrap verification when upgrading n8n.
+This creates encrypted n8n entity backups in `backups/` and custom-format PostgreSQL dumps
+in `postgres/backup/`. Both directories are ignored by Git. Copy backups to encrypted,
+off-host storage and test restore regularly. Credential restore requires the exact
+`N8N_ENCRYPTION_KEY` used when the backup was created.
 
-It prints `FAIL` and exits non-zero when any check fails.
+## GitLab Runner
 
-## GitLab CI/CD
+Deployment jobs require a trusted shell runner tagged `n8n-deploy` on the target Docker host.
+The pipeline intentionally does not use Docker-in-Docker because a DinD stack disappears with
+the CI job and is not a production deployment.
 
-The included `.gitlab-ci.yml` provides a minimal validate and deploy pipeline. In a real environment, configure these as protected, masked GitLab variables:
+Protect production variables and the `prod` GitLab environment. The provided pipeline:
 
-- `POSTGRES_PASSWORD`
-- `N8N_ENCRYPTION_KEY`
-- `SMTP_HOST`
-- `SMTP_PORT`
-- `SMTP_USER`
-- `SMTP_PASSWORD`
-- `SMTP_FROM_EMAIL`
-- `HEADER_AUTH_HEADER_NAME`
-- `HEADER_AUTH_HEADER_VALUE`
+- validates every pipeline;
+- deploys `develop` to dev;
+- exposes manual staging deploy from the default branch;
+- exposes manual production deploy for semantic tags such as `v1.2.3`;
+- serializes jobs with one resource group per environment.
 
-The deploy job assumes the target n8n environment has already completed the first owner account setup, or that you pass `N8N_IMPORT_USER_ID` / `N8N_IMPORT_PROJECT_ID` for credential ownership.
+## Upgrade Procedure
 
-Keep deployment runners restricted to trusted branches and environments.
+1. Update the exact n8n/PostgreSQL image tags in `docker-compose.yml`.
+2. Read the upstream release notes and migration notes.
+3. Create and copy an off-host backup.
+4. Run validation and bootstrap in dev.
+5. Exercise credential import, Data Table reconciliation and workflow triggers.
+6. Promote the same commit to staging, then production.
+
+The Data Table provisioner intentionally uses n8n's internal service from the pinned image.
+Treat an n8n image upgrade as a compatibility change and test it before promotion.

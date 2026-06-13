@@ -1,50 +1,79 @@
 stages:
   - validate
   - deploy
+  - backup
 
 validate:
   stage: validate
-  image: alpine:3.20
-  before_script:
-    - apk add --no-cache bash jq
-  script:
-    - echo "Validate workflow"
-    - jq -e '.workflows | length == 3' workflows/workflows.manifest.json
-    - jq -e '.name == "Daily Email Demo"' workflows/daily-email.workflow.json
-    - jq -e '.name == "API Health Check Demo"' workflows/api-health-check.workflow.json
-    - jq -e '.name == "Worklog Data Table Test"' workflows/worklog-data-table-test.workflow.json
-    - jq -e '.nodes | length == 5' workflows/daily-email.workflow.json
-    - jq -e '.nodes | length == 5' workflows/api-health-check.workflow.json
-    - jq -e '.nodes | length == 4' workflows/worklog-data-table-test.workflow.json
-    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/daily-email.workflow.json
-    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/api-health-check.workflow.json
-    - jq -e 'any(.nodes[]; .type == "n8n-nodes-base.dataTable")' workflows/worklog-data-table-test.workflow.json
-    - jq -e '.tables | length > 0' config/n8n/data-tables.json
-    - jq -e 'all(.tables[]; (.name | length > 0) and (.columns | length > 0))' config/n8n/data-tables.json
-    - test -f docker-compose.yml
-    - test -f credentials/smtp.placeholder.json
-    - test -f credentials/header-auth.placeholder.json
-    - test -f config/n8n/data-tables.json
-    - test -f scripts/n8n/create-data-tables.sh
-    - test -f scripts/n8n/apply-n8n-data-tables.js
-    - test -f scripts/n8n/import-credentials.sh
-    - bash -n scripts/n8n/*.sh
-
-deploy:
-  stage: deploy
-  image: docker:27
-  services:
-    - docker:27-dind
+  image: docker:27.5.1-cli
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
+    POSTGRES_PASSWORD: ci-compose-validation-only
+    N8N_ENCRYPTION_KEY: ci-compose-validation-key-32-characters
+    N8N_RUNNERS_AUTH_TOKEN: ci-runner-auth-token-32-characters
   before_script:
-    - apk add --no-cache bash
-    - chmod +x scripts/n8n/*.sh
+    - apk add --no-cache bash nodejs
+    - chmod +x scripts/*.sh postgres/init/*.sh
   script:
-    - docker compose up -d
-    - ./scripts/n8n/bootstrap.sh
-    - ./scripts/n8n/verify.sh
+    - ./scripts/validate-workflows.sh
+    - docker compose --env-file .env.example config --quiet
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
+    - when: always
+
+.deploy:
+  stage: deploy
+  tags:
+    - n8n-deploy
+  needs:
+    - validate
+  before_script:
+    - docker info
+    - chmod +x scripts/*.sh postgres/init/*.sh
+  script:
+    - ENV_FILE=/dev/null DEPLOY_ENV="${TARGET_ENV}" ./scripts/bootstrap.sh
+  environment:
+    name: "${TARGET_ENV}"
+
+deploy_dev:
+  extends: .deploy
+  variables:
+    TARGET_ENV: dev
+  resource_group: n8n-dev
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+deploy_staging:
+  extends: .deploy
+  variables:
+    TARGET_ENV: staging
+  resource_group: n8n-staging
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+
+deploy_prod:
+  extends: .deploy
+  variables:
+    TARGET_ENV: prod
+  resource_group: n8n-prod
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: manual
+
+backup_prod:
+  stage: backup
+  tags:
+    - n8n-deploy
+  variables:
+    DEPLOY_ENV: prod
+  resource_group: n8n-prod
+  environment:
+    name: prod
+  before_script:
+    - docker info
+    - chmod +x scripts/*.sh
+  script:
+    - ENV_FILE=/dev/null ./scripts/backup.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: manual

@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "workflows": [
+    {
+      "id": "write-log-data-table",
+      "name": "Write Log Data Table",
+      "file": "write-log-data-table.workflow.json",
+      "environments": [
+        "dev"
+      ],
+      "activeByEnvironment": {
+        "dev": false
+      }
+    },
+    {
+      "id": "daily-email-demo",
+      "name": "Daily Email Demo",
+      "file": "daily-email.workflow.json",
+      "environments": [
+        "dev",
+        "staging",
+        "prod"
+      ],
+      "activeByEnvironment": {
+        "dev": false,
+        "staging": false,
+        "prod": true
+      },
+      "variables": [
+        {
+          "placeholder": "__SMTP_FROM_EMAIL__",
+          "env": "SMTP_FROM_EMAIL"
+        }
+      ],
+      "credentials": [
+        {
+          "key": "smtp-primary",
+          "type": "smtp",
+          "id": {
+            "placeholder": "__SMTP_PRIMARY_ID__",
+            "env": "SMTP_CREDENTIAL_ID"
+          },
+          "name": {
+            "placeholder": "__SMTP_PRIMARY_NAME__",
+            "env": "SMTP_CREDENTIAL_NAME"
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-health-check-demo",
+      "name": "API Health Check Demo",
+      "file": "api-health-check.workflow.json",
+      "environments": [
+        "dev",
+        "staging",
+        "prod"
+      ],
+      "activeByEnvironment": {
+        "dev": false,
+        "staging": true,
+        "prod": true
+      },
+      "variables": [
+        {
+          "placeholder": "__API_HEALTHCHECK_URL__",
+          "env": "API_HEALTHCHECK_URL"
+        }
+      ],
+      "credentials": [
+        {
+          "key": "api-header",
+          "type": "httpHeaderAuth",
+          "id": {
+            "placeholder": "__API_HEADER_ID__",
+            "env": "HEADER_AUTH_CREDENTIAL_ID"
+          },
+          "name": {
+            "placeholder": "__API_HEADER_NAME__",
+            "env": "HEADER_AUTH_CREDENTIAL_NAME"
+          }
+        }
+      ]
+    }
+  ]
+}
