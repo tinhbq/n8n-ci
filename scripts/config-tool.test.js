@@ -12,6 +12,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-config-tool-'));
 const desiredPath = path.join(directory, 'desired.json');
 const actualPath = path.join(directory, 'actual.json');
 const renderedPath = path.join(directory, 'rendered.json');
+const sanitizedPath = path.join(directory, 'sanitized.json');
 
 function run(argumentsList, environment = {}) {
   return spawnSync(process.execPath, [tool, ...argumentsList], {
@@ -115,7 +116,22 @@ try {
   const rendered = JSON.parse(fs.readFileSync(renderedPath, 'utf8'));
   assert.strictEqual(rendered.active, false);
   assert.match(JSON.stringify(rendered), /private-smtp-id/);
-  assert.doesNotMatch(JSON.stringify(rendered), /__SMTP_PRIMARY_ID__/);
+  assert.doesNotMatch(JSON.stringify(rendered), /__SMTP_CREDENTIAL_ID__/);
+
+  const sanitize = run(
+    [
+      'sanitize-workflow',
+      '--environment=staging',
+      '--file=daily-email.workflow.json',
+      `--input=${renderedPath}`,
+      `--output=${sanitizedPath}`,
+    ],
+    workflowEnvironment,
+  );
+  assert.strictEqual(sanitize.status, 0, sanitize.stderr);
+  const sanitized = JSON.parse(fs.readFileSync(sanitizedPath, 'utf8'));
+  assert.match(JSON.stringify(sanitized), /__SMTP_CREDENTIAL_ID__/);
+  assert.match(JSON.stringify(sanitized), /__SMTP_CREDENTIAL_NAME__/);
 
   const verify = run(
     [

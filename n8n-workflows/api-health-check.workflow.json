@@ -86,8 +86,8 @@
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "__API_HEADER_ID__",
-          "name": "__API_HEADER_NAME__"
+          "id": "__HEADER_AUTH_CREDENTIAL_ID__",
+          "name": "__HEADER_AUTH_CREDENTIAL_NAME__"
         }
       }
     },

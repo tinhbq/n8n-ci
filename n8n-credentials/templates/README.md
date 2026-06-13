@@ -50,31 +50,22 @@ BASIC_AUTH_USER=api-user
 BASIC_AUTH_PASSWORD=replace-with-secret
 ```
 
-Nếu workflow dùng credential này, khai báo binding trong `workflow-manifest.json`:
+Nếu workflow dùng credential này, chỉ khai báo credential key trong
+`workflow-manifest.json`:
 
 ```json
-{
-  "key": "partner-basic-auth",
-  "type": "httpBasicAuth",
-  "id": {
-    "placeholder": "__PARTNER_BASIC_AUTH_ID__",
-    "env": "BASIC_AUTH_CREDENTIAL_ID"
-  },
-  "name": {
-    "placeholder": "__PARTNER_BASIC_AUTH_NAME__",
-    "env": "BASIC_AUTH_CREDENTIAL_NAME"
-  }
-}
+"credentials": ["partner-basic-auth"]
 ```
 
-Trong workflow JSON:
+Type và environment names được suy ra từ credential template. Trong workflow JSON, placeholder
+luôn theo quy ước `__ENV_NAME__`:
 
 ```json
 {
   "credentials": {
     "httpBasicAuth": {
-      "id": "__PARTNER_BASIC_AUTH_ID__",
-      "name": "__PARTNER_BASIC_AUTH_NAME__"
+      "id": "__BASIC_AUTH_CREDENTIAL_ID__",
+      "name": "__BASIC_AUTH_CREDENTIAL_NAME__"
     }
   }
 }

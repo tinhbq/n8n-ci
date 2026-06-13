@@ -49,26 +49,28 @@ The committed workflow contains only placeholders. For example:
 
 ```json
 {
-  "credentials": [
-    {
-      "key": "smtp-primary",
-      "type": "smtp",
-      "id": {
-        "placeholder": "__SMTP_PRIMARY_ID__",
-        "env": "SMTP_CREDENTIAL_ID"
-      },
-      "name": {
-        "placeholder": "__SMTP_PRIMARY_NAME__",
-        "env": "SMTP_CREDENTIAL_NAME"
-      }
-    }
-  ]
+  "variables": ["SMTP_FROM_EMAIL"],
+  "credentials": ["smtp-primary"]
 }
 ```
 
-Add more objects to the same workflow `credentials` array when one workflow uses multiple
-credentials. The validator requires every declared credential to be used and rejects
-undeclared references.
+The credential template for `smtp-primary` declares `SMTP_CREDENTIAL_ID` and
+`SMTP_CREDENTIAL_NAME`, so the workflow JSON uses:
+
+```json
+{
+  "credentials": {
+    "smtp": {
+      "id": "__SMTP_CREDENTIAL_ID__",
+      "name": "__SMTP_CREDENTIAL_NAME__"
+    }
+  }
+}
+```
+
+Every placeholder follows `__ENV_NAME__`. Add more keys to the workflow `credentials` array
+when it uses multiple credentials. The validator rejects undeclared, unused, or incorrectly
+typed credential references.
 
 ## Adding A Credential Type
 

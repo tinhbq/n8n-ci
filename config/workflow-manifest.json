@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "workflows": [
     {
       "id": "write-log-data-table",
@@ -27,24 +27,10 @@
         "prod": true
       },
       "variables": [
-        {
-          "placeholder": "__SMTP_FROM_EMAIL__",
-          "env": "SMTP_FROM_EMAIL"
-        }
+        "SMTP_FROM_EMAIL"
       ],
       "credentials": [
-        {
-          "key": "smtp-primary",
-          "type": "smtp",
-          "id": {
-            "placeholder": "__SMTP_PRIMARY_ID__",
-            "env": "SMTP_CREDENTIAL_ID"
-          },
-          "name": {
-            "placeholder": "__SMTP_PRIMARY_NAME__",
-            "env": "SMTP_CREDENTIAL_NAME"
-          }
-        }
+        "smtp-primary"
       ]
     },
     {
@@ -62,24 +48,10 @@
         "prod": true
       },
       "variables": [
-        {
-          "placeholder": "__API_HEALTHCHECK_URL__",
-          "env": "API_HEALTHCHECK_URL"
-        }
+        "API_HEALTHCHECK_URL"
       ],
       "credentials": [
-        {
-          "key": "api-header",
-          "type": "httpHeaderAuth",
-          "id": {
-            "placeholder": "__API_HEADER_ID__",
-            "env": "HEADER_AUTH_CREDENTIAL_ID"
-          },
-          "name": {
-            "placeholder": "__API_HEADER_NAME__",
-            "env": "HEADER_AUTH_CREDENTIAL_NAME"
-          }
-        }
+        "api-header"
       ]
     }
   ]

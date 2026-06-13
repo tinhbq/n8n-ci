@@ -67,9 +67,10 @@ Bootstrap order is fixed:
 
 ## Placeholder Model
 
-Workflow JSON commits placeholders such as `__SMTP_PRIMARY_ID__`, never real credential
-metadata. `config/workflow-manifest.json` maps each placeholder to an environment variable.
-A workflow may declare any number of credentials in its `credentials` array.
+Workflow JSON commits placeholders using the `__ENV_NAME__` convention, such as
+`__SMTP_CREDENTIAL_ID__`, never real credential metadata. The workflow manifest only declares
+credential keys and environment names; type and credential environment references are inferred
+from the credential manifest and template. A workflow may declare any number of credentials.
 
 Credential JSON files are generic contracts. Add a credential by adding one template under
 `n8n-credentials/` and one entry to `config/credential-manifest.json`; no shell edit is needed.

@@ -16,7 +16,6 @@ const paths = {
 };
 const environments = ['dev', 'staging', 'prod'];
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const placeholderPattern = /^__[A-Z][A-Z0-9_]*__$/;
 const identifierPattern = /^[A-Za-z0-9._-]+$/;
 const credentialReferenceKeys = new Set([
   '$env',
@@ -102,6 +101,11 @@ function validateString(value, location, pattern) {
   }
 }
 
+function placeholderForEnvironment(environmentName) {
+  validateString(environmentName, 'environment name', envNamePattern);
+  return `__${environmentName}__`;
+}
+
 function isReference(value) {
   return (
     value !== null &&
@@ -161,7 +165,7 @@ function loadConfiguration() {
   const credentialManifest = readJson(paths.credentialManifest);
   const datatableManifest = readJson(paths.datatableManifest);
 
-  if (workflowManifest.schemaVersion !== 1) fail('workflow-manifest schemaVersion must be 1.');
+  if (workflowManifest.schemaVersion !== 2) fail('workflow-manifest schemaVersion must be 2.');
   if (credentialManifest.schemaVersion !== 1) fail('credential-manifest schemaVersion must be 1.');
   if (datatableManifest.schemaVersion !== 1) fail('datatable-manifest schemaVersion must be 1.');
   if (!Array.isArray(workflowManifest.workflows) || workflowManifest.workflows.length === 0) {
@@ -294,49 +298,54 @@ function loadConfiguration() {
       fail(`${entry.file}: nodes must be a non-empty array.`);
     }
 
-    const declarations = Array.isArray(entry.credentials) ? entry.credentials : [];
+    if (entry.credentials !== undefined && !Array.isArray(entry.credentials)) {
+      fail(`${location}.credentials must be an array of credential keys.`);
+    }
+    if (entry.variables !== undefined && !Array.isArray(entry.variables)) {
+      fail(`${location}.variables must be an array of environment names.`);
+    }
+    const credentialKeys = entry.credentials || [];
     const declaredPairs = new Set();
     const mappings = new Map();
-    const variables = Array.isArray(entry.variables) ? entry.variables : [];
-    variables.forEach((variable, variableIndex) => {
+    const variableEnvironments = Array.isArray(entry.variables) ? entry.variables : [];
+    variableEnvironments.forEach((environmentName, variableIndex) => {
       const variableLocation = `${location}.variables[${variableIndex}]`;
-      validateString(variable.placeholder, `${variableLocation}.placeholder`, placeholderPattern);
-      validateString(variable.env, `${variableLocation}.env`, envNamePattern);
-      if (mappings.has(variable.placeholder)) {
-        fail(`${variableLocation}.placeholder is duplicated.`);
+      validateString(environmentName, variableLocation, envNamePattern);
+      const placeholder = placeholderForEnvironment(environmentName);
+      if (mappings.has(placeholder)) {
+        fail(`${variableLocation} is duplicated.`);
       }
-      mappings.set(variable.placeholder, variable.env);
+      mappings.set(placeholder, environmentName);
     });
-    declarations.forEach((declaration, credentialIndex) => {
+    const declaredCredentialKeys = new Set();
+    credentialKeys.forEach((credentialKey, credentialIndex) => {
       const credentialLocation = `${location}.credentials[${credentialIndex}]`;
-      validateString(declaration.key, `${credentialLocation}.key`);
-      validateString(declaration.type, `${credentialLocation}.type`);
-      const definition = credentialDefinitions.get(declaration.key);
-      if (!definition) fail(`${credentialLocation}.key is unmanaged: ${declaration.key}`);
-      if (definition.type !== declaration.type) fail(`${credentialLocation}.type does not match.`);
+      validateString(credentialKey, credentialLocation);
+      if (declaredCredentialKeys.has(credentialKey)) {
+        fail(`${credentialLocation} is duplicated: ${credentialKey}`);
+      }
+      declaredCredentialKeys.add(credentialKey);
+      const definition = credentialDefinitions.get(credentialKey);
+      if (!definition) fail(`${credentialLocation} is unmanaged: ${credentialKey}`);
       for (const environment of entry.environments) {
         if (!definition.environments.includes(environment)) {
           fail(`${credentialLocation} is unavailable in environment ${environment}.`);
         }
       }
-      for (const [field, expectedEnv] of [
+      const credentialPlaceholders = {};
+      for (const [field, environmentName] of [
         ['id', definition.idEnv],
         ['name', definition.nameEnv],
       ]) {
-        const mapping = declaration[field];
-        if (!mapping || typeof mapping !== 'object') fail(`${credentialLocation}.${field} is required.`);
-        validateString(mapping.placeholder, `${credentialLocation}.${field}.placeholder`, placeholderPattern);
-        validateString(mapping.env, `${credentialLocation}.${field}.env`, envNamePattern);
-        if (mapping.env !== expectedEnv) {
-          fail(`${credentialLocation}.${field}.env must be ${expectedEnv}.`);
+        const placeholder = placeholderForEnvironment(environmentName);
+        if (mappings.has(placeholder)) {
+          fail(`${credentialLocation} resolves duplicate placeholder ${placeholder}.`);
         }
-        if (mappings.has(mapping.placeholder)) {
-          fail(`${credentialLocation}.${field}.placeholder is duplicated.`);
-        }
-        mappings.set(mapping.placeholder, mapping.env);
+        mappings.set(placeholder, environmentName);
+        credentialPlaceholders[field] = placeholder;
       }
       declaredPairs.add(
-        `${declaration.type}\0${declaration.id.placeholder}\0${declaration.name.placeholder}`,
+        `${definition.type}\0${credentialPlaceholders.id}\0${credentialPlaceholders.name}`,
       );
     });
 
@@ -365,9 +374,20 @@ function loadConfiguration() {
       if (!usedPairs.has(pair)) fail(`${entry.file}: declared credential is unused.`);
     }
     const serializedWorkflow = JSON.stringify(workflow);
-    for (const variable of variables) {
-      if (!serializedWorkflow.includes(JSON.stringify(variable.placeholder))) {
-        fail(`${entry.file}: declared variable ${variable.placeholder} is unused.`);
+    for (const environmentName of variableEnvironments) {
+      const placeholder = placeholderForEnvironment(environmentName);
+      if (!serializedWorkflow.includes(JSON.stringify(placeholder))) {
+        fail(`${entry.file}: declared variable ${environmentName} is unused.`);
+      }
+    }
+    const workflowPlaceholders = new Set(
+      serializedWorkflow.match(/__[A-Z][A-Z0-9_]*__/g) || [],
+    );
+    for (const placeholder of workflowPlaceholders) {
+      if (!mappings.has(placeholder)) {
+        fail(
+          `${entry.file}: placeholder ${placeholder} is not declared by variables or credentials.`,
+        );
       }
     }
 
@@ -489,7 +509,7 @@ function selectedWorkflows(config, environment) {
 function selectedCredentials(config, environment, includeData) {
   const requiredKeys = new Set(
     selectedWorkflows(config, environment).flatMap((workflow) =>
-      (workflow.credentials || []).map((credential) => credential.key),
+      workflow.credentials || [],
     ),
   );
   const entries = [];

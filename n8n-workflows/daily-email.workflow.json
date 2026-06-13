@@ -75,8 +75,8 @@
       ],
       "credentials": {
         "smtp": {
-          "id": "__SMTP_PRIMARY_ID__",
-          "name": "__SMTP_PRIMARY_NAME__"
+          "id": "__SMTP_CREDENTIAL_ID__",
+          "name": "__SMTP_CREDENTIAL_NAME__"
         }
       }
     },
