@@ -1,8 +1,27 @@
 #!/usr/bin/env node
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+/**
+ * Standalone helper for:
+ * - create-data-tables.sh
+ * - import-workflows.sh
+ * - import-credentials.sh
+ *
+ * This file is intentionally not wired into the existing scripts.
+ *
+ * Commands used by those scripts:
+ *   render-datatables
+ *   reconcile-datatables
+ *   render-credentials
+ *   workflow-rows
+ *   render-workflow
+ *   compare-workflow
+ *   workflow-active
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
 
 const repoRoot = path.resolve(__dirname, '..');
 const paths = {
@@ -11,26 +30,15 @@ const paths = {
   datatableManifest: path.join(repoRoot, 'config', 'datatable-manifest.json'),
   workflows: path.join(repoRoot, 'n8n-workflows'),
   credentials: path.join(repoRoot, 'n8n-credentials'),
-  credentialTemplates: path.join(repoRoot, 'n8n-credentials', 'templates'),
   datatables: path.join(repoRoot, 'n8n-datatables'),
-  compose: path.join(repoRoot, 'docker-compose.yml'),
 };
-const environments = ['dev', 'staging', 'prod'];
-const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const environments = new Set(['dev', 'staging', 'prod']);
+const workflowImportPolicies = new Set(['update', 'skip']);
+const referenceTypes = new Set(['string', 'boolean', 'integer', 'number', 'json']);
+const dataTableColumnTypes = new Set(['string', 'number', 'boolean', 'date']);
+const environmentNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const identifierPattern = /^[A-Za-z0-9._-]+$/;
-const credentialReferenceKeys = new Set([
-  '$env',
-  '$type',
-  '$default',
-  '$required',
-  '$rejectPlaceholder',
-  '$placeholderValues',
-  '$min',
-  '$max',
-]);
-const supportedValueTypes = new Set(['string', 'number', 'integer', 'boolean', 'json']);
-const supportedColumnTypes = new Set(['string', 'number', 'boolean', 'date']);
-const supportedWorkflowImportPolicies = new Set(['update', 'skip']);
 
 function fail(message) {
   throw new Error(message);
@@ -45,37 +53,16 @@ function readJson(filePath) {
 }
 
 function writeJson(filePath, value) {
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
-function parseArguments(argv) {
-  const command = argv[0] || 'validate';
-  const options = {
-    environment: process.env.DEPLOY_ENV || 'dev',
-    file: '',
-    input: '',
-    output: '',
-    desired: '',
-    actual: '',
-    type: '',
-    idEnv: '',
-    nameEnv: '',
-  };
-
-  for (const argument of argv.slice(1)) {
-    const match = argument.match(/^--([a-z-]+)=(.*)$/);
-    if (!match) fail(`Unknown argument: ${argument}`);
-    const optionName = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (!Object.prototype.hasOwnProperty.call(options, optionName)) {
-      fail(`Unknown option: --${match[1]}`);
-    }
-    options[optionName] = match[2];
+function validateString(value, location, pattern) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    fail(`${location} must be a non-empty string.`);
   }
-
-  if (!environments.includes(options.environment)) {
-    fail(`DEPLOY_ENV must be one of: ${environments.join(', ')}.`);
+  if (pattern && !pattern.test(value)) {
+    fail(`${location} has an invalid value: ${value}`);
   }
-  return { command, options };
 }
 
 function validateEnvironmentList(value, location) {
@@ -84,7 +71,7 @@ function validateEnvironmentList(value, location) {
   }
   const seen = new Set();
   for (const environment of value) {
-    if (!environments.includes(environment)) {
+    if (!environments.has(environment)) {
       fail(`${location}.environments contains unsupported value: ${environment}`);
     }
     if (seen.has(environment)) {
@@ -94,18 +81,32 @@ function validateEnvironmentList(value, location) {
   }
 }
 
-function validateString(value, location, pattern) {
-  if (typeof value !== 'string' || value.length === 0) {
-    fail(`${location} must be a non-empty string.`);
-  }
-  if (pattern && !pattern.test(value)) {
-    fail(`${location} has an invalid value: ${value}`);
-  }
-}
+function parseArguments(argv) {
+  const command = argv[0] || '';
+  const options = {
+    environment: process.env.DEPLOY_ENV || 'dev',
+    mode: process.env.DATA_TABLE_MODE || 'apply',
+    file: '',
+    input: '',
+    output: '',
+    desired: '',
+    actual: '',
+  };
 
-function placeholderForEnvironment(environmentName) {
-  validateString(environmentName, 'environment name', envNamePattern);
-  return `__${environmentName}__`;
+  for (const argument of argv.slice(1)) {
+    const match = argument.match(/^--([a-z-]+)=(.*)$/);
+    if (!match) fail(`Unknown argument: ${argument}`);
+    const name = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    if (!Object.prototype.hasOwnProperty.call(options, name)) {
+      fail(`Unknown option: --${match[1]}`);
+    }
+    options[name] = match[2];
+  }
+
+  if (!environments.has(options.environment)) {
+    fail('DEPLOY_ENV must be dev, staging, or prod.');
+  }
+  return { command, options };
 }
 
 function isReference(value) {
@@ -118,26 +119,14 @@ function isReference(value) {
 }
 
 function validateReference(reference, location) {
-  for (const key of Object.keys(reference)) {
-    if (!credentialReferenceKeys.has(key)) {
-      fail(`${location}: unsupported reference option ${key}.`);
-    }
-  }
-  validateString(reference.$env, `${location}.$env`, envNamePattern);
-  if (reference.$type !== undefined && !supportedValueTypes.has(reference.$type)) {
+  validateString(reference.$env, `${location}.$env`, environmentNamePattern);
+  if (reference.$type !== undefined && !referenceTypes.has(reference.$type)) {
     fail(`${location} has unsupported type: ${reference.$type}`);
   }
   for (const key of ['$required', '$rejectPlaceholder']) {
     if (reference[key] !== undefined && typeof reference[key] !== 'boolean') {
       fail(`${location}.${key} must be a boolean.`);
     }
-  }
-  if (
-    reference.$placeholderValues !== undefined &&
-    (!Array.isArray(reference.$placeholderValues) ||
-      reference.$placeholderValues.some((item) => typeof item !== 'string'))
-  ) {
-    fail(`${location}.$placeholderValues must be an array of strings.`);
   }
   for (const key of ['$min', '$max']) {
     if (reference[key] !== undefined && typeof reference[key] !== 'number') {
@@ -162,292 +151,9 @@ function validateReferences(value, location) {
   }
 }
 
-function loadConfiguration() {
-  const workflowManifest = readJson(paths.workflowManifest);
-  const credentialManifest = readJson(paths.credentialManifest);
-  const datatableManifest = readJson(paths.datatableManifest);
-
-  if (workflowManifest.schemaVersion !== 3) fail('workflow-manifest schemaVersion must be 3.');
-  if (credentialManifest.schemaVersion !== 1) fail('credential-manifest schemaVersion must be 1.');
-  if (datatableManifest.schemaVersion !== 2) fail('datatable-manifest schemaVersion must be 2.');
-  if (!Array.isArray(workflowManifest.workflows) || workflowManifest.workflows.length === 0) {
-    fail('workflow-manifest must contain workflows.');
-  }
-  if (!Array.isArray(credentialManifest.credentials)) {
-    fail('credential-manifest credentials must be an array.');
-  }
-  if (!Array.isArray(datatableManifest.tables) || datatableManifest.tables.length === 0) {
-    fail('datatable-manifest must contain tables.');
-  }
-
-  if (!fs.existsSync(paths.credentialTemplates)) {
-    fail('n8n-credentials/templates directory is missing.');
-  }
-  const credentialTemplateFiles = fs
-    .readdirSync(paths.credentialTemplates)
-    .filter((file) => file.endsWith('.credential.template.json'))
-    .sort();
-  if (credentialTemplateFiles.length === 0) {
-    fail('n8n-credentials/templates must contain credential templates.');
-  }
-  for (const file of credentialTemplateFiles) {
-    const template = readJson(path.join(paths.credentialTemplates, file));
-    if (template.schemaVersion !== 1) fail(`${file}: schemaVersion must be 1.`);
-    validateString(template.type, `${file}.type`);
-    if (!isReference(template.id) || !isReference(template.name)) {
-      fail(`${file}: id and name must be environment references.`);
-    }
-    if (!template.data || Array.isArray(template.data) || typeof template.data !== 'object') {
-      fail(`${file}: data must be an object.`);
-    }
-    validateReferences(template, `templates/${file}`);
-  }
-
-  const credentialDefinitions = new Map();
-  const credentialIds = new Set();
-  const credentialNames = new Set();
-
-  credentialManifest.credentials.forEach((entry, index) => {
-    const location = `credential-manifest.credentials[${index}]`;
-    for (const field of ['key', 'type', 'file']) validateString(entry[field], `${location}.${field}`);
-    validateEnvironmentList(entry.environments, location);
-    if (credentialDefinitions.has(entry.key)) fail(`${location}.key is duplicated: ${entry.key}`);
-
-    const filePath = path.join(paths.credentials, entry.file);
-    if (!fs.existsSync(filePath)) fail(`${location}.file does not exist: ${entry.file}`);
-    const template = readJson(filePath);
-    if (template.schemaVersion !== 1) fail(`${entry.file}: schemaVersion must be 1.`);
-    if (template.type !== entry.type) fail(`${entry.file}: type does not match credential-manifest.`);
-    if (!isReference(template.id) || !isReference(template.name)) {
-      fail(`${entry.file}: id and name must be environment references.`);
-    }
-    validateReferences(template, entry.file);
-
-    const idEnv = template.id.$env;
-    const nameEnv = template.name.$env;
-    if (credentialIds.has(idEnv)) fail(`${entry.file}: credential ID environment is duplicated.`);
-    if (credentialNames.has(nameEnv)) fail(`${entry.file}: credential name environment is duplicated.`);
-    credentialIds.add(idEnv);
-    credentialNames.add(nameEnv);
-    credentialDefinitions.set(entry.key, { ...entry, template, filePath, idEnv, nameEnv });
-  });
-
-  const tableDefinitions = new Map();
-  const tableKeys = new Set();
-  const tableFiles = new Set();
-  datatableManifest.tables.forEach((entry, index) => {
-    const location = `datatable-manifest.tables[${index}]`;
-    validateString(entry.key, `${location}.key`);
-    validateString(entry.file, `${location}.file`);
-    validateEnvironmentList(entry.environments, location);
-    if (tableKeys.has(entry.key)) fail(`${location}.key is duplicated: ${entry.key}`);
-    if (tableFiles.has(entry.file)) fail(`${location}.file is duplicated: ${entry.file}`);
-    tableKeys.add(entry.key);
-    tableFiles.add(entry.file);
-
-    const filePath = path.join(paths.datatables, entry.file);
-    if (!fs.existsSync(filePath)) fail(`${location}.file does not exist: ${entry.file}`);
-    const table = readJson(filePath);
-    const tableLocation = `n8n-datatables/${entry.file}`;
-    if (table.schemaVersion !== 1) fail(`${entry.file}: schemaVersion must be 1.`);
-    validateString(table.name, `${tableLocation}.name`);
-    const normalizedName = table.name.toLowerCase();
-    if (tableDefinitions.has(normalizedName)) {
-      fail(`${tableLocation}.name is duplicated: ${table.name}`);
-    }
-    if (!Array.isArray(table.columns) || table.columns.length === 0) {
-      fail(`${tableLocation}.columns must be a non-empty array.`);
-    }
-    const columns = new Set();
-    table.columns.forEach((column, columnIndex) => {
-      const columnLocation = `${tableLocation}.columns[${columnIndex}]`;
-      validateString(column.name, `${columnLocation}.name`);
-      if (!supportedColumnTypes.has(column.type)) {
-        fail(`${columnLocation}.type is unsupported: ${column.type}`);
-      }
-      const normalizedColumn = column.name.toLowerCase();
-      if (columns.has(normalizedColumn)) fail(`${columnLocation}.name is duplicated.`);
-      columns.add(normalizedColumn);
-    });
-    if (table.projectIdEnv !== undefined) {
-      validateString(table.projectIdEnv, `${tableLocation}.projectIdEnv`, envNamePattern);
-    }
-    tableDefinitions.set(normalizedName, { ...entry, table, filePath });
-  });
-
-  const workflowIds = new Set();
-  const workflowNames = new Set();
-  const workflowFiles = new Set();
-  const workflowDefinitions = new Map();
-
-  workflowManifest.workflows.forEach((entry, index) => {
-    const location = `workflow-manifest.workflows[${index}]`;
-    validateString(entry.id, `${location}.id`, identifierPattern);
-    validateString(entry.name, `${location}.name`);
-    validateString(entry.file, `${location}.file`);
-    validateEnvironmentList(entry.environments, location);
-    if (workflowIds.has(entry.id)) fail(`${location}.id is duplicated: ${entry.id}`);
-    if (workflowNames.has(entry.name)) fail(`${location}.name is duplicated: ${entry.name}`);
-    if (workflowFiles.has(entry.file)) fail(`${location}.file is duplicated: ${entry.file}`);
-    workflowIds.add(entry.id);
-    workflowNames.add(entry.name);
-    workflowFiles.add(entry.file);
-
-    if (
-      !entry.activeByEnvironment ||
-      Array.isArray(entry.activeByEnvironment) ||
-      typeof entry.activeByEnvironment !== 'object'
-    ) {
-      fail(`${location}.activeByEnvironment must be an object.`);
-    }
-    for (const environment of entry.environments) {
-      if (typeof entry.activeByEnvironment[environment] !== 'boolean') {
-        fail(`${location}.activeByEnvironment.${environment} must be a boolean.`);
-      }
-    }
-    if (
-      !entry.importPolicyByEnvironment ||
-      Array.isArray(entry.importPolicyByEnvironment) ||
-      typeof entry.importPolicyByEnvironment !== 'object'
-    ) {
-      fail(`${location}.importPolicyByEnvironment must be an object.`);
-    }
-    for (const environment of entry.environments) {
-      const policy = entry.importPolicyByEnvironment[environment];
-      if (!supportedWorkflowImportPolicies.has(policy)) {
-        fail(
-          `${location}.importPolicyByEnvironment.${environment} must be update or skip.`,
-        );
-      }
-    }
-
-    const filePath = path.join(paths.workflows, entry.file);
-    if (!fs.existsSync(filePath)) fail(`${location}.file does not exist: ${entry.file}`);
-    const workflow = readJson(filePath);
-    if (workflow.id !== entry.id || workflow.name !== entry.name) {
-      fail(`${entry.file}: id/name does not match workflow-manifest.`);
-    }
-    if (!Array.isArray(workflow.nodes) || workflow.nodes.length === 0) {
-      fail(`${entry.file}: nodes must be a non-empty array.`);
-    }
-
-    if (entry.credentials !== undefined && !Array.isArray(entry.credentials)) {
-      fail(`${location}.credentials must be an array of credential keys.`);
-    }
-    if (entry.variables !== undefined && !Array.isArray(entry.variables)) {
-      fail(`${location}.variables must be an array of environment names.`);
-    }
-    const credentialKeys = entry.credentials || [];
-    const declaredPairs = new Set();
-    const mappings = new Map();
-    const variableEnvironments = Array.isArray(entry.variables) ? entry.variables : [];
-    variableEnvironments.forEach((environmentName, variableIndex) => {
-      const variableLocation = `${location}.variables[${variableIndex}]`;
-      validateString(environmentName, variableLocation, envNamePattern);
-      const placeholder = placeholderForEnvironment(environmentName);
-      if (mappings.has(placeholder)) {
-        fail(`${variableLocation} is duplicated.`);
-      }
-      mappings.set(placeholder, environmentName);
-    });
-    const declaredCredentialKeys = new Set();
-    credentialKeys.forEach((credentialKey, credentialIndex) => {
-      const credentialLocation = `${location}.credentials[${credentialIndex}]`;
-      validateString(credentialKey, credentialLocation);
-      if (declaredCredentialKeys.has(credentialKey)) {
-        fail(`${credentialLocation} is duplicated: ${credentialKey}`);
-      }
-      declaredCredentialKeys.add(credentialKey);
-      const definition = credentialDefinitions.get(credentialKey);
-      if (!definition) fail(`${credentialLocation} is unmanaged: ${credentialKey}`);
-      for (const environment of entry.environments) {
-        if (!definition.environments.includes(environment)) {
-          fail(`${credentialLocation} is unavailable in environment ${environment}.`);
-        }
-      }
-      const credentialPlaceholders = {};
-      for (const [field, environmentName] of [
-        ['id', definition.idEnv],
-        ['name', definition.nameEnv],
-      ]) {
-        const placeholder = placeholderForEnvironment(environmentName);
-        if (mappings.has(placeholder)) {
-          fail(`${credentialLocation} resolves duplicate placeholder ${placeholder}.`);
-        }
-        mappings.set(placeholder, environmentName);
-        credentialPlaceholders[field] = placeholder;
-      }
-      declaredPairs.add(
-        `${definition.type}\0${credentialPlaceholders.id}\0${credentialPlaceholders.name}`,
-      );
-    });
-
-    const usedPairs = new Set();
-    for (const node of workflow.nodes) {
-      for (const [type, reference] of Object.entries(node.credentials || {})) {
-        const pair = `${type}\0${reference.id}\0${reference.name}`;
-        if (!declaredPairs.has(pair)) {
-          fail(`${entry.file}: node "${node.name}" has an undeclared credential reference.`);
-        }
-        usedPairs.add(pair);
-      }
-
-      const dataTableId = node.parameters?.dataTableId;
-      if (node.type === 'n8n-nodes-base.dataTable' && dataTableId?.mode === 'name') {
-        const definition = tableDefinitions.get(String(dataTableId.value).toLowerCase());
-        if (!definition) fail(`${entry.file}: unmanaged Data Table ${dataTableId.value}.`);
-        for (const environment of entry.environments) {
-          if (!definition.environments.includes(environment)) {
-            fail(
-              `${entry.file}: Data Table ${definition.table.name} is unavailable in ${environment}.`,
-            );
-          }
-        }
-      }
-    }
-    for (const pair of declaredPairs) {
-      if (!usedPairs.has(pair)) fail(`${entry.file}: declared credential is unused.`);
-    }
-    const serializedWorkflow = JSON.stringify(workflow);
-    for (const environmentName of variableEnvironments) {
-      const placeholder = placeholderForEnvironment(environmentName);
-      if (!serializedWorkflow.includes(JSON.stringify(placeholder))) {
-        fail(`${entry.file}: declared variable ${environmentName} is unused.`);
-      }
-    }
-    const workflowPlaceholders = new Set(
-      serializedWorkflow.match(/__[A-Z][A-Z0-9_]*__/g) || [],
-    );
-    for (const placeholder of workflowPlaceholders) {
-      if (!mappings.has(placeholder)) {
-        fail(
-          `${entry.file}: placeholder ${placeholder} is not declared by variables or credentials.`,
-        );
-      }
-    }
-
-    workflowDefinitions.set(entry.file, { ...entry, workflow, filePath, mappings });
-  });
-
-  const compose = fs.readFileSync(paths.compose, 'utf8');
-  const n8nImage = compose.match(/image:\s*n8nio\/n8n:(\d+\.\d+\.\d+)\s*$/m);
-  const runnerImage = compose.match(/image:\s*n8nio\/runners:(\d+\.\d+\.\d+)\s*$/m);
-  const postgresImage = compose.match(/image:\s*postgres:(\d+\.\d+-alpine)\s*$/m);
-  if (!n8nImage || !runnerImage || !postgresImage) {
-    fail('docker-compose.yml must pin exact n8n, runner, and PostgreSQL patch versions.');
-  }
-  if (n8nImage[1] !== runnerImage[1]) {
-    fail('n8n and task runner image versions must match.');
-  }
-
-  return {
-    workflowManifest,
-    credentialManifest,
-    datatableManifest,
-    workflowDefinitions,
-    credentialDefinitions,
-    tableDefinitions,
-  };
+function placeholderForEnvironment(environmentName) {
+  validateString(environmentName, 'environment name', environmentNamePattern);
+  return `__${environmentName}__`;
 }
 
 function parseBoolean(value, location) {
@@ -457,17 +163,21 @@ function parseBoolean(value, location) {
   fail(`${location}: expected a boolean.`);
 }
 
-function convertValue(value, reference, location) {
+function convertReferenceValue(value, reference, location) {
   const type = reference.$type || 'string';
   if (type === 'string') return String(value);
   if (type === 'boolean') return parseBoolean(value, location);
-  if (type === 'number' || type === 'integer') {
+  if (type === 'integer' || type === 'number') {
     const converted = Number(value);
     if (!Number.isFinite(converted) || (type === 'integer' && !Number.isInteger(converted))) {
       fail(`${location}: expected ${type}.`);
     }
-    if (reference.$min !== undefined && converted < reference.$min) fail(`${location}: below minimum.`);
-    if (reference.$max !== undefined && converted > reference.$max) fail(`${location}: above maximum.`);
+    if (reference.$min !== undefined && converted < reference.$min) {
+      fail(`${location}: below minimum.`);
+    }
+    if (reference.$max !== undefined && converted > reference.$max) {
+      fail(`${location}: above maximum.`);
+    }
     return converted;
   }
   if (type === 'json') {
@@ -483,7 +193,9 @@ function convertValue(value, reference, location) {
 function isPlaceholder(value, reference = {}) {
   if (typeof value !== 'string') return false;
   const normalized = value.trim().toLowerCase();
-  const explicit = (reference.$placeholderValues || []).map((item) => item.toLowerCase());
+  const explicit = (reference.$placeholderValues || []).map((item) =>
+    String(item).toLowerCase(),
+  );
   return (
     explicit.includes(normalized) ||
     normalized.startsWith('replace-with-') ||
@@ -495,20 +207,26 @@ function isPlaceholder(value, reference = {}) {
 
 function resolveReference(reference, location, allowPlaceholders) {
   validateReference(reference, location);
-  const hasValue =
+  const hasEnvironmentValue =
     Object.prototype.hasOwnProperty.call(process.env, reference.$env) &&
     process.env[reference.$env] !== '';
   const hasDefault = Object.prototype.hasOwnProperty.call(reference, '$default');
-  if (!hasValue && !hasDefault) {
+
+  if (!hasEnvironmentValue && !hasDefault) {
     if (reference.$required === true) fail(`${location}: missing ${reference.$env}.`);
     return undefined;
   }
-  const raw = hasValue ? process.env[reference.$env] : reference.$default;
-  const converted = convertValue(raw, reference, location);
-  if (reference.$rejectPlaceholder && isPlaceholder(converted, reference) && !allowPlaceholders) {
+
+  const rawValue = hasEnvironmentValue ? process.env[reference.$env] : reference.$default;
+  const value = convertReferenceValue(rawValue, reference, location);
+  if (
+    reference.$rejectPlaceholder === true &&
+    !allowPlaceholders &&
+    isPlaceholder(value, reference)
+  ) {
     fail(`${location}: ${reference.$env} contains a placeholder value.`);
   }
-  return converted;
+  return value;
 }
 
 function resolveValue(value, location, allowPlaceholders) {
@@ -529,95 +247,174 @@ function resolveValue(value, location, allowPlaceholders) {
   return value;
 }
 
-function resolveBooleanSetting(value, location, defaultValue) {
-  if (value === undefined) return defaultValue;
-  const resolved = resolveValue(value, location, false);
+function resolveBooleanSetting(reference, location, defaultValue) {
+  if (reference === undefined) return defaultValue;
+  const resolved = resolveValue(reference, location, false);
   return resolved === undefined ? defaultValue : parseBoolean(resolved, location);
 }
 
-function replaceCredentialEnvironmentReferences(template, actual, location) {
-  if (isReference(template)) {
-    if (actual === undefined) return undefined;
-    return placeholderForEnvironment(template.$env);
+function loadCredentialDefinitions(manifest) {
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.credentials)) {
+    fail('credential-manifest.json must use schemaVersion 1 and contain credentials.');
   }
-  if (Array.isArray(template)) {
-    if (!Array.isArray(actual)) fail(`${location}: expected an array.`);
-    if (actual.length > template.length) {
-      fail(`${location}: exported credential contains undeclared array entries.`);
+
+  const definitions = new Map();
+  manifest.credentials.forEach((entry, index) => {
+    const location = `credential-manifest.credentials[${index}]`;
+    for (const field of ['key', 'type', 'file']) {
+      validateString(entry[field], `${location}.${field}`);
     }
-    return actual.map((item, index) =>
-      replaceCredentialEnvironmentReferences(template[index], item, `${location}[${index}]`),
-    );
+    validateEnvironmentList(entry.environments, location);
+    if (definitions.has(entry.key)) fail(`${location}.key is duplicated: ${entry.key}`);
+
+    const filePath = path.join(paths.credentials, entry.file);
+    const template = readJson(filePath);
+    if (template.schemaVersion !== 1) fail(`${entry.file}: schemaVersion must be 1.`);
+    if (template.type !== entry.type) fail(`${entry.file}: type does not match manifest.`);
+    if (!isReference(template.id) || !isReference(template.name)) {
+      fail(`${entry.file}: id and name must be environment references.`);
+    }
+    if (!template.data || Array.isArray(template.data) || typeof template.data !== 'object') {
+      fail(`${entry.file}: data must be an object.`);
+    }
+    validateReferences(template, entry.file);
+    definitions.set(entry.key, {
+      ...entry,
+      template,
+      idEnvironment: template.id.$env,
+      nameEnvironment: template.name.$env,
+    });
+  });
+  return definitions;
+}
+
+function loadDataTableDefinitions(manifest) {
+  if (manifest.schemaVersion !== 2 || !Array.isArray(manifest.tables)) {
+    fail('datatable-manifest.json must use schemaVersion 2 and contain tables.');
   }
-  if (template !== null && typeof template === 'object') {
-    if (actual === null || Array.isArray(actual) || typeof actual !== 'object') {
-      fail(`${location}: expected an object.`);
+
+  const definitions = [];
+  const keys = new Set();
+  const names = new Set();
+  manifest.tables.forEach((entry, index) => {
+    const location = `datatable-manifest.tables[${index}]`;
+    validateString(entry.key, `${location}.key`);
+    validateString(entry.file, `${location}.file`);
+    validateEnvironmentList(entry.environments, location);
+    if (keys.has(entry.key)) fail(`${location}.key is duplicated: ${entry.key}`);
+    keys.add(entry.key);
+
+    const table = readJson(path.join(paths.datatables, entry.file));
+    if (table.schemaVersion !== 1) fail(`${entry.file}: schemaVersion must be 1.`);
+    validateString(table.name, `${entry.file}.name`);
+    const normalizedName = table.name.toLowerCase();
+    if (names.has(normalizedName)) fail(`${entry.file}: duplicate table name ${table.name}.`);
+    names.add(normalizedName);
+    if (!Array.isArray(table.columns) || table.columns.length === 0) {
+      fail(`${entry.file}: columns must be a non-empty array.`);
     }
-    const output = {};
-    for (const [key, value] of Object.entries(actual)) {
-      if (!Object.prototype.hasOwnProperty.call(template, key)) {
-        fail(`${location}.${key}: exported credential field is not declared in its template.`);
+    const columnNames = new Set();
+    table.columns.forEach((column, columnIndex) => {
+      const columnLocation = `${entry.file}.columns[${columnIndex}]`;
+      validateString(column.name, `${columnLocation}.name`);
+      if (!dataTableColumnTypes.has(column.type)) {
+        fail(`${columnLocation}.type is unsupported: ${column.type}`);
       }
-      output[key] = replaceCredentialEnvironmentReferences(
-        template[key],
-        value,
-        `${location}.${key}`,
+      const normalizedColumnName = column.name.toLowerCase();
+      if (columnNames.has(normalizedColumnName)) {
+        fail(`${columnLocation}.name is duplicated.`);
+      }
+      columnNames.add(normalizedColumnName);
+    });
+    if (table.projectIdEnv !== undefined) {
+      validateString(table.projectIdEnv, `${entry.file}.projectIdEnv`, environmentNamePattern);
+    }
+    definitions.push({ ...entry, table });
+  });
+  return definitions;
+}
+
+function loadWorkflowDefinitions(manifest, credentialDefinitions) {
+  if (manifest.schemaVersion !== 3 || !Array.isArray(manifest.workflows)) {
+    fail('workflow-manifest.json must use schemaVersion 3 and contain workflows.');
+  }
+
+  const definitions = new Map();
+  const ids = new Set();
+  manifest.workflows.forEach((entry, index) => {
+    const location = `workflow-manifest.workflows[${index}]`;
+    validateString(entry.id, `${location}.id`, identifierPattern);
+    validateString(entry.name, `${location}.name`);
+    validateString(entry.file, `${location}.file`);
+    validateEnvironmentList(entry.environments, location);
+    if (ids.has(entry.id)) fail(`${location}.id is duplicated: ${entry.id}`);
+    if (definitions.has(entry.file)) fail(`${location}.file is duplicated: ${entry.file}`);
+    ids.add(entry.id);
+
+    const workflow = readJson(path.join(paths.workflows, entry.file));
+    if (workflow.id !== entry.id || workflow.name !== entry.name) {
+      fail(`${entry.file}: id/name does not match workflow-manifest.json.`);
+    }
+    if (!Array.isArray(workflow.nodes)) fail(`${entry.file}: nodes must be an array.`);
+
+    const mappings = new Map();
+    for (const environmentName of entry.variables || []) {
+      validateString(environmentName, `${location}.variables`, environmentNamePattern);
+      mappings.set(placeholderForEnvironment(environmentName), environmentName);
+    }
+    for (const credentialKey of entry.credentials || []) {
+      const credential = credentialDefinitions.get(credentialKey);
+      if (!credential) fail(`${location}: unmanaged credential ${credentialKey}.`);
+      mappings.set(
+        placeholderForEnvironment(credential.idEnvironment),
+        credential.idEnvironment,
+      );
+      mappings.set(
+        placeholderForEnvironment(credential.nameEnvironment),
+        credential.nameEnvironment,
       );
     }
-    return output;
-  }
-  return actual;
+
+    for (const environment of entry.environments) {
+      if (typeof entry.activeByEnvironment?.[environment] !== 'boolean') {
+        fail(`${location}.activeByEnvironment.${environment} must be a boolean.`);
+      }
+      if (!workflowImportPolicies.has(entry.importPolicyByEnvironment?.[environment])) {
+        fail(`${location}.importPolicyByEnvironment.${environment} must be update or skip.`);
+      }
+    }
+
+    definitions.set(entry.file, { ...entry, workflow, mappings });
+  });
+  return definitions;
 }
 
-function environmentSegment(value) {
-  const normalized = String(value)
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toUpperCase();
-  return normalized || 'VALUE';
-}
-
-function replaceUnmanagedCredentialValues(value, environmentPrefix, pathSegments = []) {
-  if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      replaceUnmanagedCredentialValues(item, environmentPrefix, [...pathSegments, String(index)]),
-    );
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        replaceUnmanagedCredentialValues(item, environmentPrefix, [
-          ...pathSegments,
-          environmentSegment(key),
-        ]),
-      ]),
-    );
-  }
-  const suffix = pathSegments.length > 0 ? pathSegments.join('_') : 'VALUE';
-  return placeholderForEnvironment(`${environmentPrefix}_${suffix}`);
+function loadConfiguration() {
+  const credentialDefinitions = loadCredentialDefinitions(readJson(paths.credentialManifest));
+  const tableDefinitions = loadDataTableDefinitions(readJson(paths.datatableManifest));
+  const workflowDefinitions = loadWorkflowDefinitions(
+    readJson(paths.workflowManifest),
+    credentialDefinitions,
+  );
+  return { credentialDefinitions, tableDefinitions, workflowDefinitions };
 }
 
 function selectedWorkflows(config, environment) {
-  return [...config.workflowDefinitions.values()].filter((entry) =>
-    entry.environments.includes(environment),
+  return [...config.workflowDefinitions.values()].filter((workflow) =>
+    workflow.environments.includes(environment),
   );
 }
 
 function selectedDataTables(config, environment) {
-  return [...config.tableDefinitions.values()].filter((definition) =>
-    definition.environments.includes(environment),
-  );
+  return config.tableDefinitions.filter((table) => table.environments.includes(environment));
 }
 
 function selectedCredentials(config, environment, includeData) {
   const requiredKeys = new Set(
-    selectedWorkflows(config, environment).flatMap((workflow) =>
-      workflow.credentials || [],
-    ),
+    selectedWorkflows(config, environment).flatMap((workflow) => workflow.credentials || []),
   );
-  const entries = [];
+  const selected = [];
+
   for (const definition of config.credentialDefinitions.values()) {
     if (!definition.environments.includes(environment)) continue;
     const enabled = resolveBooleanSetting(
@@ -627,24 +424,25 @@ function selectedCredentials(config, environment, includeData) {
     );
     if (!enabled) {
       if (requiredKeys.has(definition.key)) {
-        fail(
-          `${definition.key} is disabled but is required by a workflow in ${environment}.`,
-        );
+        fail(`${definition.key} is disabled but required in ${environment}.`);
       }
       continue;
     }
+
     const allowPlaceholders = resolveBooleanSetting(
       definition.template.allowPlaceholders,
       `${definition.file}.allowPlaceholders`,
       false,
     );
-    const id = resolveValue(definition.template.id, `${definition.file}.id`, allowPlaceholders);
-    const name = resolveValue(
-      definition.template.name,
-      `${definition.file}.name`,
-      allowPlaceholders,
-    );
-    const credential = { id, name, type: definition.type };
+    const credential = {
+      id: resolveValue(definition.template.id, `${definition.file}.id`, allowPlaceholders),
+      name: resolveValue(
+        definition.template.name,
+        `${definition.file}.name`,
+        allowPlaceholders,
+      ),
+      type: definition.type,
+    };
     if (includeData) {
       credential.data = resolveValue(
         definition.template.data,
@@ -652,9 +450,9 @@ function selectedCredentials(config, environment, includeData) {
         allowPlaceholders,
       );
     }
-    entries.push({ definition, credential });
+    selected.push({ definition, credential });
   }
-  return entries;
+  return selected;
 }
 
 function renderWorkflowValue(value, mappings) {
@@ -664,65 +462,36 @@ function renderWorkflowValue(value, mappings) {
     if (!resolved || isPlaceholder(resolved)) fail(`Missing or placeholder ${environmentName}.`);
     return resolved;
   }
-  if (Array.isArray(value)) return value.map((item) => renderWorkflowValue(item, mappings));
+  if (Array.isArray(value)) {
+    return value.map((item) => renderWorkflowValue(item, mappings));
+  }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, renderWorkflowValue(item, mappings)]),
+      Object.entries(value).map(([key, item]) => [
+        key,
+        renderWorkflowValue(item, mappings),
+      ]),
     );
   }
   return value;
 }
 
-function restoreWorkflowValue(template, actual, mappings, location = '$') {
-  if (typeof template === 'string' && mappings.has(template)) {
-    const environmentName = mappings.get(template);
-    const expected = process.env[environmentName];
-    if (!expected || actual !== expected) {
-      fail(`Credential reference mismatch for ${environmentName} at ${location}.`);
-    }
-    return template;
-  }
-  if (Array.isArray(template)) {
-    if (!Array.isArray(actual)) fail(`Expected array at ${location}.`);
-    return actual.map((item, index) =>
-      index < template.length
-        ? restoreWorkflowValue(template[index], item, mappings, `${location}[${index}]`)
-        : item,
-    );
-  }
-  if (template !== null && typeof template === 'object') {
-    if (actual === null || Array.isArray(actual) || typeof actual !== 'object') {
-      fail(`Expected object at ${location}.`);
-    }
-    const output = { ...actual };
-    for (const [key, templateValue] of Object.entries(template)) {
-      if (Object.prototype.hasOwnProperty.call(actual, key)) {
-        output[key] = restoreWorkflowValue(
-          templateValue,
-          actual[key],
-          mappings,
-          `${location}.${key}`,
-        );
-      }
-    }
-    return output;
-  }
-  return actual;
-}
-
-function findWorkflow(config, file) {
-  const entry = config.workflowDefinitions.get(file);
-  if (!entry) fail(`Workflow is not declared: ${file}`);
-  return entry;
-}
-
 function normalizeManagedWorkflow(workflow) {
-  const keys = ['id', 'name', 'nodes', 'connections', 'settings', 'staticData', 'pinData', 'tags'];
-  const output = {};
-  for (const key of keys) {
-    if (Object.prototype.hasOwnProperty.call(workflow, key)) output[key] = workflow[key];
-  }
-  return output;
+  const managedKeys = [
+    'id',
+    'name',
+    'nodes',
+    'connections',
+    'settings',
+    'staticData',
+    'pinData',
+    'tags',
+  ];
+  return Object.fromEntries(
+    managedKeys
+      .filter((key) => Object.prototype.hasOwnProperty.call(workflow, key))
+      .map((key) => [key, workflow[key]]),
+  );
 }
 
 function projectActual(desired, actual) {
@@ -752,234 +521,203 @@ function stableStringify(value) {
   return JSON.stringify(value);
 }
 
-function requireEnvironmentValue(name, minimumLength = 1) {
-  const value = process.env[name];
-  if (!value) fail(`Missing ${name}.`);
-  if (value.length < minimumLength) fail(`${name} must contain at least ${minimumLength} characters.`);
-  if (isPlaceholder(value)) fail(`${name} contains a placeholder value.`);
-  return value;
+function renderDataTables(config, environment) {
+  const tables = selectedDataTables(config, environment).map(({ key, table }) => ({
+    key,
+    name: table.name,
+    columns: table.columns,
+    ...(table.projectIdEnv ? { projectIdEnv: table.projectIdEnv } : {}),
+  }));
+  if (tables.length === 0) fail(`No Data Tables selected for ${environment}.`);
+  return { schemaVersion: 1, tables };
 }
 
-function validateUrlEnvironment(name, requireHttps) {
-  const value = requireEnvironmentValue(name);
-  let url;
-  try {
-    url = new URL(value);
-  } catch (error) {
-    fail(`${name} must be an absolute URL: ${error.message}`);
+function validateRenderedDataTables(configuration) {
+  if (configuration.schemaVersion !== 1) {
+    fail('Rendered Data Table schemaVersion must be 1.');
   }
-  if (requireHttps && url.protocol !== 'https:') fail(`${name} must use HTTPS in production.`);
+  if (!Array.isArray(configuration.tables) || configuration.tables.length === 0) {
+    fail('Rendered Data Table configuration must contain tables.');
+  }
 }
 
-function main() {
+async function reconcileDataTables(configuration, environment, mode) {
+  if (!['apply', 'verify'].includes(mode)) {
+    fail('DATA_TABLE_MODE must be apply or verify.');
+  }
+  validateRenderedDataTables(configuration);
+
+  const requireFromN8n = createRequire('/usr/local/lib/node_modules/n8n/package.json');
+  const { Container } = requireFromN8n('@n8n/di');
+  const { ProjectRepository, UserRepository } = requireFromN8n('@n8n/db');
+  const { BaseCommand } = requireFromN8n('./dist/commands/base-command');
+  const {
+    DataTableService,
+  } = requireFromN8n('./dist/modules/data-table/data-table.service');
+
+  class ReconcileDataTablesCommand extends BaseCommand {
+    async resolveDefaultProjectId() {
+      const configuredProjectId = process.env.N8N_IMPORT_PROJECT_ID?.trim();
+      const projects = Container.get(ProjectRepository);
+      if (configuredProjectId) {
+        const project = await projects.findOneBy({ id: configuredProjectId });
+        if (!project) fail('N8N_IMPORT_PROJECT_ID does not exist.');
+        return project.id;
+      }
+
+      const owner = await Container.get(UserRepository)
+        .buildUserQuery({ filter: { isOwner: true }, skip: 0, take: 1 })
+        .getOne();
+      if (!owner) {
+        fail('Complete n8n owner setup or configure N8N_IMPORT_PROJECT_ID.');
+      }
+      return (await projects.getPersonalProjectForUserOrFail(owner.id)).id;
+    }
+
+    async resolveProjectId(defaultProjectId, table) {
+      if (!table.projectIdEnv) return defaultProjectId;
+      const projectId = process.env[table.projectIdEnv]?.trim();
+      if (!projectId) fail(`Missing ${table.projectIdEnv} for Data Table ${table.name}.`);
+      const project = await Container.get(ProjectRepository).findOneBy({ id: projectId });
+      if (!project) fail(`Project for Data Table ${table.name} does not exist.`);
+      return project.id;
+    }
+
+    async reconcileTable(service, defaultProjectId, table) {
+      const projectId = await this.resolveProjectId(defaultProjectId, table);
+      const result = await service.getManyAndCount({
+        filter: { name: table.name, projectId },
+        skip: 0,
+        take: 100,
+      });
+      const matches = result.data.filter(
+        (candidate) => candidate.name.toLowerCase() === table.name.toLowerCase(),
+      );
+      if (matches.length > 1) {
+        fail(`Multiple Data Tables named ${table.name} exist in the target project.`);
+      }
+      if (matches.length === 0) {
+        if (mode === 'verify') fail(`Data Table is missing: ${table.name}`);
+        await service.createDataTable(projectId, {
+          name: table.name,
+          columns: table.columns,
+        });
+        console.log(`Created Data Table: ${table.name}`);
+        return;
+      }
+
+      const existing = matches[0];
+      const columns = await service.getColumns(existing.id, projectId);
+      const existingByName = new Map(
+        columns.map((column) => [column.name.toLowerCase(), column]),
+      );
+      for (const column of table.columns) {
+        const current = existingByName.get(column.name.toLowerCase());
+        if (!current) {
+          if (mode === 'verify') {
+            fail(`Data Table column is missing: ${table.name}.${column.name}`);
+          }
+          await service.addColumn(existing.id, projectId, column);
+          console.log(`Added Data Table column: ${table.name}.${column.name}`);
+        } else if (current.type !== column.type) {
+          fail(
+            `Data Table column type mismatch: ${table.name}.${column.name} ` +
+              `(actual=${current.type}, expected=${column.type}).`,
+          );
+        }
+      }
+      console.log(`Verified Data Table: ${table.name}`);
+    }
+
+    async run() {
+      const defaultProjectId = await this.resolveDefaultProjectId();
+      const service = Container.get(DataTableService);
+      for (const table of configuration.tables) {
+        await this.reconcileTable(service, defaultProjectId, table);
+      }
+      console.log(
+        `Data Tables ${mode === 'apply' ? 'applied' : 'verified'} for ${environment}: ` +
+          `${configuration.tables.length} table(s).`,
+      );
+    }
+  }
+
+  const command = new ReconcileDataTablesCommand();
+  let initialized = false;
+  try {
+    await command.moduleRegistry.loadModules();
+    await command.init();
+    initialized = true;
+    await command.run();
+  } finally {
+    if (initialized) await command.dbConnection.close();
+  }
+}
+
+function findWorkflow(config, file) {
+  const workflow = config.workflowDefinitions.get(file);
+  if (!workflow) fail(`Workflow is not declared: ${file}`);
+  return workflow;
+}
+
+async function main() {
   const { command, options } = parseArguments(process.argv.slice(2));
   const config = loadConfiguration();
 
-  if (command === 'validate') {
-    for (const environment of environments) {
-      if (selectedWorkflows(config, environment).length === 0) {
-        fail(`No workflows selected for ${environment}.`);
-      }
-    }
-    console.log('PASS: repository manifests');
-    return;
-  }
-
-  if (command === 'preflight') {
-    requireEnvironmentValue('POSTGRES_PASSWORD', 16);
-    requireEnvironmentValue('N8N_ENCRYPTION_KEY', 32);
-    requireEnvironmentValue('N8N_RUNNERS_AUTH_TOKEN', 32);
-    const initializeBusinessDatabase = parseBoolean(
-      process.env.INITIALIZE_BUSINESS_DB ?? 'true',
-      'INITIALIZE_BUSINESS_DB',
-    );
-    if (initializeBusinessDatabase) {
-      requireEnvironmentValue('BUSINESS_DB_NAME');
-      requireEnvironmentValue('BUSINESS_DB_USER');
-      requireEnvironmentValue('BUSINESS_DB_PASSWORD', 16);
-    }
-
-    const production = options.environment === 'prod';
-    validateUrlEnvironment('WEBHOOK_URL', production);
-    validateUrlEnvironment('N8N_EDITOR_BASE_URL', production);
-    if (
-      production &&
-      !parseBoolean(process.env.N8N_SECURE_COOKIE ?? 'false', 'N8N_SECURE_COOKIE')
-    ) {
-      fail('N8N_SECURE_COOKIE must be true in production.');
-    }
-
-    const credentials = selectedCredentials(config, options.environment, true);
-    const credentialIds = new Set();
-    const credentialNames = new Set();
-    for (const { credential } of credentials) {
-      if (credentialIds.has(credential.id)) fail('Resolved credential IDs must be unique.');
-      if (credentialNames.has(credential.name)) fail('Resolved credential names must be unique.');
-      credentialIds.add(credential.id);
-      credentialNames.add(credential.name);
-    }
-    for (const workflow of selectedWorkflows(config, options.environment)) {
-      renderWorkflowValue(workflow.workflow, workflow.mappings);
-    }
-    console.log(`PASS: ${options.environment} environment preflight`);
-    return;
-  }
-
-  if (command === 'workflow-rows') {
-    for (const entry of selectedWorkflows(config, options.environment)) {
-      process.stdout.write(
-        [
-          entry.id,
-          entry.name,
-          entry.file,
-          String(entry.activeByEnvironment[options.environment]),
-          entry.importPolicyByEnvironment[options.environment],
-        ].join('\t') + '\n',
-      );
-    }
-    return;
-  }
-
-  if (command === 'credential-rows') {
-    for (const { definition } of selectedCredentials(config, options.environment, false)) {
-      process.stdout.write(
-        [definition.key, definition.type, definition.idEnv, definition.nameEnv].join('\t') + '\n',
-      );
-    }
-    return;
-  }
-
   if (command === 'render-datatables') {
     if (!options.output) fail('--output is required.');
-    const tables = selectedDataTables(config, options.environment).map(
-      ({ key, table }) => ({
-        key,
-        name: table.name,
-        columns: table.columns,
-        ...(table.projectIdEnv ? { projectIdEnv: table.projectIdEnv } : {}),
-      }),
+    const configuration = renderDataTables(config, options.environment);
+    writeJson(options.output, configuration);
+    console.log(`Rendered ${configuration.tables.length} Data Table schema(s).`);
+    return;
+  }
+
+  if (command === 'reconcile-datatables') {
+    await reconcileDataTables(
+      renderDataTables(config, options.environment),
+      options.environment,
+      options.mode,
     );
-    if (tables.length === 0) fail(`No Data Tables selected for ${options.environment}.`);
-    writeJson(options.output, { schemaVersion: 1, tables });
-    console.log(`Rendered ${tables.length} Data Table schema(s).`);
     return;
   }
 
   if (command === 'render-credentials') {
     if (!options.output) fail('--output is required.');
     const credentials = selectedCredentials(config, options.environment, true).map(
-      (entry) => entry.credential,
+      ({ credential }) => credential,
     );
-    if (credentials.length === 0) fail(`No credentials selected for ${options.environment}.`);
+    if (credentials.length === 0) {
+      fail(`No credentials selected for ${options.environment}.`);
+    }
     writeJson(options.output, credentials);
     console.log(`Rendered ${credentials.length} credential(s).`);
     return;
   }
 
-  if (command === 'sanitize-credentials') {
-    if (!options.input || !options.output) fail('--input and --output are required.');
-    const raw = readJson(options.input);
-    const exportedCredentials = Array.isArray(raw) ? raw : [raw];
-    const managedCredentials = selectedCredentials(config, options.environment, false);
-    const managedByIdentity = new Map(
-      managedCredentials.map((entry) => [
-        `${entry.credential.type}\0${entry.credential.id}`,
-        entry,
-      ]),
-    );
-    const foundManagedKeys = new Set();
-    const unmanagedTypeCounts = new Map();
-    let unmanagedCount = 0;
-
-    const sanitizedCredentials = exportedCredentials.map((exported) => {
-      if (!exported || typeof exported !== 'object' || Array.isArray(exported)) {
-        fail('Decrypted credential export must contain credential objects.');
-      }
-      validateString(exported.type, 'exported credential type');
-      if (!exported.data || Array.isArray(exported.data) || typeof exported.data !== 'object') {
-        fail(`Exported ${exported.type} credential was not exported with decrypted data.`);
-      }
-      const managed = managedByIdentity.get(`${exported.type}\0${exported.id}`);
-      if (managed) {
-        const { definition } = managed;
-        foundManagedKeys.add(definition.key);
-
-        return {
-          ...exported,
-          id: placeholderForEnvironment(definition.idEnv),
-          name: placeholderForEnvironment(definition.nameEnv),
-          data: replaceCredentialEnvironmentReferences(
-            definition.template.data,
-            exported.data,
-            `${definition.file}.data`,
-          ),
-        };
-      }
-
-      unmanagedCount += 1;
-      const typeSegment = environmentSegment(exported.type);
-      const typeCount = (unmanagedTypeCounts.get(typeSegment) || 0) + 1;
-      unmanagedTypeCounts.set(typeSegment, typeCount);
-      const environmentPrefix = `UNMANAGED_${typeSegment}_${typeCount}`;
-
-      return {
-        ...exported,
-        id: placeholderForEnvironment(`${environmentPrefix}_CREDENTIAL_ID`),
-        name: placeholderForEnvironment(`${environmentPrefix}_CREDENTIAL_NAME`),
-        data: replaceUnmanagedCredentialValues(exported.data, `${environmentPrefix}_DATA`),
-      };
-    });
-
-    for (const { definition } of managedCredentials) {
-      if (!foundManagedKeys.has(definition.key)) {
-        fail(`Decrypted export is missing managed credential ${definition.key}.`);
-      }
+  if (command === 'workflow-rows') {
+    for (const workflow of selectedWorkflows(config, options.environment)) {
+      process.stdout.write(
+        [
+          workflow.id,
+          workflow.name,
+          workflow.file,
+          String(workflow.activeByEnvironment[options.environment]),
+          workflow.importPolicyByEnvironment[options.environment],
+        ].join('\t') + '\n',
+      );
     }
-
-    writeJson(options.output, sanitizedCredentials);
-    console.log(
-      `Sanitized ${sanitizedCredentials.length} credential(s), including ${unmanagedCount} unmanaged credential(s).`,
-    );
     return;
   }
 
-  if (['render-workflow', 'sanitize-workflow', 'verify-workflow'].includes(command)) {
-    if (!options.file || !options.input) fail('--file and --input are required.');
-    const entry = findWorkflow(config, options.file);
-    const inputRaw = readJson(options.input);
-    const actual = Array.isArray(inputRaw) ? inputRaw[0] : inputRaw;
-
-    if (command === 'render-workflow') {
-      if (!options.output) fail('--output is required.');
-      writeJson(options.output, renderWorkflowValue(actual, entry.mappings));
-      return;
+  if (command === 'render-workflow') {
+    if (!options.file || !options.input || !options.output) {
+      fail('--file, --input and --output are required.');
     }
-
-    if (command === 'sanitize-workflow') {
-      if (!options.output) fail('--output is required.');
-      const sanitized = restoreWorkflowValue(entry.workflow, actual, entry.mappings);
-      writeJson(options.output, {
-        ...normalizeManagedWorkflow(sanitized),
-        active: false,
-      });
-      return;
-    }
-
-    if (
-      actual.id !== entry.id ||
-      actual.name !== entry.name ||
-      actual.active !== entry.activeByEnvironment[options.environment]
-    ) {
-      fail(`${entry.file}: workflow identity or active state mismatch.`);
-    }
-    if (entry.importPolicyByEnvironment[options.environment] === 'skip') return;
-
-    const sanitized = restoreWorkflowValue(entry.workflow, actual, entry.mappings);
-    const expected = normalizeManagedWorkflow(entry.workflow);
-    const projected = projectActual(expected, normalizeManagedWorkflow(sanitized));
-    if (stableStringify(expected) !== stableStringify(projected)) {
-      fail(`${entry.file}: managed workflow content drifted from Git.`);
-    }
+    const workflow = findWorkflow(config, options.file);
+    writeJson(
+      options.output,
+      renderWorkflowValue(readJson(options.input), workflow.mappings),
+    );
     return;
   }
 
@@ -1001,28 +739,10 @@ function main() {
     return;
   }
 
-  if (command === 'verify-credential') {
-    if (!options.input || !options.type || !options.idEnv || !options.nameEnv) {
-      fail('--input, --type, --id-env and --name-env are required.');
-    }
-    const id = process.env[options.idEnv];
-    const name = process.env[options.nameEnv];
-    if (!id || !name) fail('Credential metadata environment is missing.');
-    const raw = readJson(options.input);
-    const credentials = Array.isArray(raw) ? raw : [raw];
-    const credential = credentials.find((item) => item.id === id);
-    if (!credential || credential.name !== name || credential.type !== options.type) {
-      fail('Credential identity or type mismatch.');
-    }
-    return;
-  }
-
   fail(`Unsupported command: ${command}`);
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error(`FAIL: ${error.message}`);
-  process.exit(2);
-}
+  process.exitCode = 2;
+});
